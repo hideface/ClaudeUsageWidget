@@ -102,11 +102,11 @@ final class StatusItemController: NSObject {
             let rows: [LimitRow?] = [d.fiveHour, d.weekly, d.models.first]
             return AnyView(HStack(spacing: 3) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
-                    Donut(percent: r?.percent ?? 0, color: color(r), lineWidth: 2.4).frame(width: 13, height: 13)
+                    Donut(percent: r?.percent ?? 0, color: color(r), lineWidth: 3, trackOpacity: 0.38).frame(width: 14, height: 14)
                 }
             })
         }
-        return AnyView(Donut(percent: d.active?.percent ?? 0, color: color(d.active), lineWidth: 2.6).frame(width: 15, height: 15))
+        return AnyView(Donut(percent: d.active?.percent ?? 0, color: color(d.active), lineWidth: 3.4, trackOpacity: 0.38).frame(width: 16, height: 16))
     }
 
     static func image(_ d: DisplayState, style: MenubarStyle, scale: CGFloat) -> NSImage? {

@@ -43,10 +43,12 @@ struct Donut: View {
     var percent: Double
     var color: Color
     var lineWidth: CGFloat
+    /// 바탕 링 진하기. 메뉴바처럼 작게 그릴 때는 높여야 보인다.
+    var trackOpacity: Double = 0.16
 
     var body: some View {
         ZStack {
-            Circle().stroke(color.opacity(0.16), lineWidth: lineWidth)
+            Circle().stroke(color.opacity(trackOpacity), lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: max(0.005, percent / 100))
                 .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
