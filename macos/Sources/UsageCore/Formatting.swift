@@ -1,24 +1,24 @@
 import Foundation
 
 public enum Format {
-    /// 리셋까지 남은 시간: "4일 3시간" / "2시간 14분" / "38분" / "곧"
-    public static func left(until date: Date?, now: Date) -> String? {
+    /// 리셋까지 남은 시간: "4일 3시간" / "2시간 14분" / "38분" / language.text("곧", "soon")
+    public static func left(until date: Date?, now: Date, language: Language = .ko) -> String? {
         guard let date else { return nil }
         let s = Int(date.timeIntervalSince(now))
-        if s <= 0 { return "곧" }
+        if s <= 0 { return language.text("곧", "soon") }
         let d = s / 86400, h = (s % 86400) / 3600, m = (s % 3600) / 60
-        if d >= 1 { return "\(d)일 \(h)시간" }
-        if h >= 1 { return "\(h)시간 \(m)분" }
-        return "\(max(1, m))분"
+        if d >= 1 { return language.text("\(d)일 \(h)시간", "\(d)d \(h)h") }
+        if h >= 1 { return language.text("\(h)시간 \(m)분", "\(h)h \(m)m") }
+        return language.text("\(max(1, m))분", "\(max(1, m))m")
     }
 
-    /// "3분 전" / "방금"
-    public static func ago(_ date: Date, now: Date) -> String {
+    /// "3분 전" / language.text("방금", "just now")
+    public static func ago(_ date: Date, now: Date, language: Language = .ko) -> String {
         let s = Int(now.timeIntervalSince(date))
-        if s < 60 { return "방금" }
-        if s < 3600 { return "\(s / 60)분 전" }
-        if s < 86400 { return "\(s / 3600)시간 전" }
-        return "\(s / 86400)일 전"
+        if s < 60 { return language.text("방금", "just now") }
+        if s < 3600 { return language.text("\(s / 60)분 전", "\(s / 60)m ago") }
+        if s < 86400 { return language.text("\(s / 3600)시간 전", "\(s / 3600)h ago") }
+        return language.text("\(s / 86400)일 전", "\(s / 86400)d ago")
     }
 
     public static func tokens(_ n: Int64) -> String {

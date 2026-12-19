@@ -93,3 +93,13 @@ public enum DisplayResolver {
         return d
     }
 }
+
+extension DisplayState {
+    public func menuSummary(weeklyOnly: Bool) -> String {
+        if weeklyOnly { return weekly.map { Format.percent($0.percent) + "%" } ?? "–" }
+        guard fiveHour != nil || weekly != nil || !models.isEmpty else { return "–" }
+        var slots = [fiveHour, weekly]
+        if let model = models.max(by: { $0.percent < $1.percent }) { slots.append(model) }
+        return slots.map { row in row.map { Format.percent($0.percent) } ?? "–" }.joined(separator: "·")
+    }
+}

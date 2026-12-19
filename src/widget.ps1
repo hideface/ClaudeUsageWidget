@@ -1,4 +1,4 @@
-﻿# ClaudeUsageWidget - 바탕화면용 Claude Code 사용량 카드 위젯
+﻿# ClaudeUsageWidget - 바탕화면용 Claude Code 및 Codex 구독 한도 위젯
 # Windows PowerShell 5.1 + WinForms 만 사용 (추가 설치 없음)
 
 $ErrorActionPreference = 'Stop'
@@ -39,7 +39,7 @@ try { [void][CUW.Native]::SetProcessDPIAware() } catch {}
 [Windows.Forms.Application]::add_ThreadException({ param($s, $e) })
 
 # ---- 설정 ------------------------------------------------------------------------
-$Cfg = @{ X = -1; Y = -1; Interval = 180; IntervalV2 = $false; Opacity = 1.0; ZMode = 'desktop'; AutoRefresh = $true; ShowAbs = $false; Theme = 'dark'; TaskbarStrip = $true; Compact = $false
+$Cfg = @{ X = -1; Y = -1; Interval = 180; IntervalV2 = $false; Opacity = 1.0; ZMode = 'desktop'; AutoRefresh = $true; ShowAbs = $false; Theme = 'dark'; TaskbarStrip = $true; Compact = $false; Language = $(if ([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'ko') { 'ko' } else { 'en' }); Services = "auto"; WeeklyOnly = $false; CodexBackoff = 0; CodexNext = 0
          Alerts = $true; WarnPct = 85; AlertPct = 95; PaceWarn = $true; CreditAlert = $true; Notified = ''; CreditSeen = -1.0 }
 if (Test-Path $SettingsFile) {
   try { $j = [IO.File]::ReadAllText($SettingsFile) | ConvertFrom-Json; foreach ($p in $j.PSObject.Properties) { if ($Cfg.ContainsKey($p.Name)) { $Cfg[$p.Name] = $p.Value } } } catch {}
@@ -48,12 +48,13 @@ if ([double]$Cfg.Opacity -lt 0.3) { $Cfg.Opacity = 1.0 }
 # 1분 주기는 429 가 잦아서 기본을 3분으로 (예전 설정 1회 이전)
 if (-not $Cfg.IntervalV2) { if ([int]$Cfg.Interval -lt 180) { $Cfg.Interval = 180 }; $Cfg.IntervalV2 = $true }
 if ([int]$Cfg.Interval -lt 120) { $Cfg.Interval = 120 }
+function Get-Label($ko, $en) { if ($Cfg.Language -eq 'en') { $en } else { $ko } }
 function Save-Settings { try { [IO.File]::WriteAllText($SettingsFile, ($Cfg | ConvertTo-Json)) } catch {} }
 
 $RunKey  = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName = 'ClaudeUsageWidget'
 function Get-LaunchCommand {
-  $exe = Join-Path $AppDir 'ClaudeUsageWidget.exe'          # 콘솔 없이 띄우는 런처 (Windows Terminal 창 방지)
+  $exe = Join-Path $AppDir 'AIUsage.exe'          # 콘솔 없이 띄우는 런처 (Windows Terminal 창 방지)
   if (Test-Path $exe) { return "`"$exe`"" }
   $ps = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $argStr = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $AppDir 'widget.ps1')`""
@@ -104,16 +105,18 @@ $TFBase = [Windows.Forms.TextFormatFlags]'VerticalCenter, SingleLine, NoPadding,
 
 function ToPct($v) { $n = 0.0; [void][double]::TryParse("$v", [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$n); [Math]::Max(0.0, [Math]::Min(100.0, $n)) }
 function PctColor([double]$p) { if ($p -ge 90) { $Col.Red } elseif ($p -ge 70) { $Col.Amber } else { $Col.Blue } }
-function V($key) { $v = $script:D[$key]; if ($null -eq $v -or $v -eq '') { '-' } else { $v } }
+# Draw-Column에서만 해당 서비스의 데이터를 사용한다. 알림은 Claude 전용이다.
+$columnData = $null
+function V($key) { $v = if ($null -ne $columnData) { $columnData[$key] } else { $script:D[$key] }; if ($null -eq $v -or [string]$v -eq '') { '-' } else { $v } }
 function NowTs { [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
 function LeftFromTs($ts) {
   $n = 0L; if (-not [int64]::TryParse("$ts", [ref]$n) -or $n -le 0) { return '-' }
-  $s = $n - (NowTs); if ($s -le 0) { return '곧 리셋' }
+  $s = $n - (NowTs); if ($s -le 0) { return (Get-Label '곧 리셋' 'Resetting soon') }
   $d = [Math]::Floor($s / 86400); $h = [Math]::Floor(($s % 86400) / 3600); $m = [Math]::Floor(($s % 3600) / 60)
-  if ($d -ge 1) { return ('{0}일 {1}시간 남음' -f $d, $h) }
-  if ($h -ge 1) { return ('{0}시간 {1}분 남음' -f $h, $m) }
-  if ($m -ge 1) { return ('{0}분 남음' -f $m) }
-  return ('{0}초 남음' -f $s)
+  if ($d -ge 1) { return ((Get-Label '{0}일 {1}시간 남음' '{0}d {1}h left') -f $d, $h) }
+  if ($h -ge 1) { return ((Get-Label '{0}시간 {1}분 남음' '{0}h {1}m left') -f $h, $m) }
+  if ($m -ge 1) { return ((Get-Label '{0}분 남음' '{0}m left') -f $m) }
+  return ((Get-Label '{0}초 남음' '{0}s left') -f $s)
 }
 function AtFromTs($ts) {
   $n = 0L; if (-not [int64]::TryParse("$ts", [ref]$n) -or $n -le 0) { return '-' }
@@ -128,6 +131,36 @@ function Human([double]$n) {
 
 # ---- 상태 -------------------------------------------------------------------------
 $script:D = @{}
+$script:Codex = @{ status = 'init' }
+$Logos = @{}
+foreach ($name in 'claude-black','claude-white','codex-black','codex-white') {
+  $Logos[$name] = [Drawing.Image]::FromFile((Join-Path $AppDir "$name.png"))
+}
+function Get-Services {
+  if ($Cfg.Services -in 'claude','codex') { return $Cfg.Services }
+  if ($Cfg.Services -eq 'auto') {
+    $hasClaude = $script:D.api_ts -and $script:D.status -ne 'nocred'
+    $hasCodex = [bool]$script:Codex.api_ts
+    if ($hasClaude -and !$hasCodex) { return 'claude' }
+    if ($hasCodex -and !$hasClaude) { return 'codex' }
+  }
+  'claude'
+  'codex'
+}
+function Draw-Logo($g, $service, $light, $x, $cy) {
+  $tone = if ($light) { 'black' } else { 'white' }
+  $size = PxI 17
+  $g.DrawImage($Logos["$service-$tone"], [int]$x, [int]($cy - $size / 2), $size, $size)
+}
+function Reset-Clock($key) {
+  $ts = V ($key + '_ts')
+  if ($ts -eq '-') { return '–' }
+  [DateTimeOffset]::FromUnixTimeSeconds([long]$ts).ToLocalTime().ToString('M/d HH:mm')
+}
+function Has-Value($key) {
+  if ($key -notin 'five','week') { return $true }
+  (V 'api_ts') -ne '-' -and (V $key) -ne '-'
+}
 $script:Models = @()
 $script:A = @{}
 $script:hover = ''
@@ -138,9 +171,10 @@ $script:fade = 1.0
 function Get-Rows {
   $act = V 'active'
   $rows = @(
-    [pscustomobject]@{ Id = 'r5'; Key = 'five'; Label = '5시간'; Pct = (ToPct (V 'five')); Ts = (V 'five_ts'); Active = ($act -eq '5h') }
-    [pscustomobject]@{ Id = 'rw'; Key = 'week'; Label = '주간'; Pct = (ToPct (V 'week')); Ts = (V 'week_ts'); Active = ($act -eq 'week') }
+    [pscustomobject]@{ Id = 'r5'; Key = 'five'; Label = (Get-Label '5시간' '5-hour'); Pct = (ToPct (V 'five')); Ts = (V 'five_ts'); Active = ($act -eq '5h') }
+    [pscustomobject]@{ Id = 'rw'; Key = 'week'; Label = (Get-Label '주간' 'Weekly'); Pct = (ToPct (V 'week')); Ts = (V 'week_ts'); Active = ($act -eq 'week') }
   )
+  if ($isCodex) { return ,$rows }
   $i = 0
   foreach ($m in $script:Models) {
     $rows += [pscustomobject]@{ Id = "m$i"; Key = "m:$($m.Name)"; Label = $m.Name; Pct = $m.Pct; Ts = $m.Ts; Active = $m.Active }
@@ -156,7 +190,7 @@ function Money($v) {
 function Has-Credit { "$(V 'cr_on')" -eq '1' }
 function Has-CreditLimit { (Money (V 'cr_limit')) -ne '' }
 function Target($key) { if ($key -eq 'credit') { return (ToPct (V 'cr_pct')) }; foreach ($r in (Get-Rows)) { if ($r.Key -eq $key) { return [double]$r.Pct } }; 0.0 }
-function Anim($key) { if ($script:A.ContainsKey($key)) { [double]$script:A[$key] } else { 0.0 } }
+function Anim($key) { if ($isCodex) { return ToPct (V $key) }; if ($script:A.ContainsKey($key)) { [double]$script:A[$key] } else { 0.0 } }
 
 # ---- 폼 ----------------------------------------------------------------------------
 $form = New-Object Windows.Forms.Form
@@ -166,17 +200,17 @@ $form.MaximizeBox = $false
 $form.StartPosition = 'Manual'
 $form.BackColor = $Col.Bg
 $form.Opacity = [double]$Cfg.Opacity
-$form.Text = 'Claude Usage'
+$form.Text = 'AI Usage'
 $form.GetType().GetProperty('DoubleBuffered', [Reflection.BindingFlags]'NonPublic,Instance').SetValue($form, $true, $null)
 
 $g0 = $form.CreateGraphics(); $script:k = $g0.DpiX / 96.0; $g0.Dispose()
 function Px([double]$v) { [float]($v * $script:k) }
 function PxI([double]$v) { [int][Math]::Round($v * $script:k) }
 
-$BaseW = 280; $BaseWCompact = 280
+$BaseW = 280
 $Lay = @{ Header = 44; Total = 402 }
-function Get-Width { if ($Cfg.Compact) { $BaseWCompact } else { $BaseW } }
-function Get-Height { if ($Cfg.Compact) { 106 + 34 * (Get-Rows).Count } else { $Lay.Total } }
+function Get-Width { $BaseW * @(Get-Services).Count }
+function Get-Height { if ($Cfg.Compact) { 106 + 34 * $(if (@(Get-Services) -contains "claude") { (Get-Rows).Count } else { 2 }) } else { $Lay.Total } }
 function Apply-Size {
   $sz = New-Object Drawing.Size((PxI (Get-Width)), (PxI (Get-Height)))
   if ($form.ClientSize -ne $sz) { $form.ClientSize = $sz; Keep-OnScreen }
@@ -224,6 +258,7 @@ function FillRound($g, $color, [float]$x, [float]$y, [float]$w, [float]$h, [floa
 }
 # GDI(ClearType) 텍스트. align: N(좌) F(우) C(가운데), x 는 기준점, cy 는 세로 중심
 function T($g, $text, $font, $color, [float]$x, [float]$cy, $align = 'N', [float]$hh = 28) {
+  $x += $columnOffset
   $w = PxI 400; $h = PxI $hh; $top = [int][Math]::Round($cy - $h / 2)
   switch ($align) {
     'F' { $rect = New-Object Drawing.Rectangle(([int][Math]::Round($x) - $w), $top, $w, $h); $fl = $TFBase -bor $TF::Right }
@@ -234,6 +269,8 @@ function T($g, $text, $font, $color, [float]$x, [float]$cy, $align = 'N', [float
 }
 function TW($text, $font) { [Windows.Forms.TextRenderer]::MeasureText("$text", $font, (New-Object Drawing.Size(4000, 400)), $TFBase).Width }
 function Reg($id, [float]$x, [float]$y, [float]$w, [float]$h, $tipText) {
+  $x += $columnOffset
+  if ($isCodex -and $id -in "r5","rw") { $id = "cx$id" }
   [void]$script:regions.Add(@{ Id = $id; R = (New-Object Drawing.RectangleF($x, $y, $w, $h)); Tip = $tipText })
 }
 
@@ -242,26 +279,38 @@ function Reg($id, [float]$x, [float]$y, [float]$w, [float]$h, $tipText) {
 function KoLeft($ts) {
   $n = 0L; if (-not [int64]::TryParse("$ts", [ref]$n) -or $n -le 0) { return '' }
   if ($Cfg.ShowAbs) { return [DateTimeOffset]::FromUnixTimeSeconds($n).ToLocalTime().ToString('M/d HH:mm', [Globalization.CultureInfo]::InvariantCulture) }
-  $s = $n - (NowTs); if ($s -le 0) { return '곧' }
+  $s = $n - (NowTs); if ($s -le 0) { return (Get-Label '곧' 'soon') }
   $d = [Math]::Floor($s / 86400); $h = [Math]::Floor(($s % 86400) / 3600); $m = [Math]::Floor(($s % 3600) / 60)
-  if ($d -ge 1) { return ('{0}일 {1}시간' -f $d, $h) }
-  if ($h -ge 1) { return ('{0}시간 {1}분' -f $h, $m) }
-  return ('{0}분' -f [Math]::Max(1, $m))
+  if ($d -ge 1) { return ((Get-Label '{0}일 {1}시간' '{0}d {1}h') -f $d, $h) }
+  if ($h -ge 1) { return ((Get-Label '{0}시간 {1}분' '{0}h {1}m') -f $h, $m) }
+  return ((Get-Label '{0}분' '{0}m') -f [Math]::Max(1, $m))
 }
 function ResetText($ts) {
   $k = KoLeft $ts; if ($k -eq '') { return '' }
+  if ($Cfg.Language -eq 'en') {
+    if ($Cfg.ShowAbs) { return "Resets $k" }
+    if ($k -eq 'soon') { return 'Resets soon' }
+    return "Resets in $k"
+  }
   if ($Cfg.ShowAbs) { return "$k 리셋" }
-  if ($k -eq '곧') { return '곧 리셋' }
+  if ($k -eq '곧') { return (Get-Label '곧 리셋' 'Resetting soon') }
   return "$k 후 리셋"
 }
 function Status-Text {
+  if ($isCodex) {
+    switch (V 'status') {
+      'missing' { return (Get-Label 'Codex CLI를 찾을 수 없어요' 'Codex CLI not found') }
+      'unavailable' { return (Get-Label 'Codex 구독 로그인을 확인하세요' 'Check your Codex subscription') }
+      'error' { return (Get-Label 'Codex 연결 또는 로그인 확인' 'Check Codex connection or sign-in') }
+    }
+  }
   switch ("$(V 'status')") {
-    '429'       { '호출 제한 · 잠시 후 재시도' }
-    'error'     { '조회 실패 · 이전 값' }
-    'auth'      { '인증 실패 · claude 재로그인' }
-    'expired'   { '토큰 만료' }
-    'nocred'    { 'claude 로그인 필요' }
-    'credwrite' { '토큰 저장 실패' }
+    '429'       { (Get-Label '호출 제한 · 잠시 후 재시도' 'Rate limited · Retrying soon') }
+    'error'     { (Get-Label '조회 실패 · 이전 값' 'Refresh failed · Cached data') }
+    'auth'      { (Get-Label '인증 실패 · claude 재로그인' 'Sign in to Claude again') }
+    'expired'   { (Get-Label '토큰 만료' 'Token expired') }
+    'nocred'    { (Get-Label 'claude 로그인 필요' 'Sign in to Claude') }
+    'credwrite' { (Get-Label '토큰 저장 실패' 'Could not save token') }
     default     { '' }
   }
 }
@@ -277,11 +326,11 @@ function Plan-Text {
 function AgeText {
   $n = 0L; if (-not [int64]::TryParse("$(V 'api_ts')", [ref]$n) -or $n -le 0) { return '' }
   $s = (NowTs) - $n
-  if ($s -lt 60) { return '방금 갱신' }
-  if ($s -lt 3600) { return ('{0}분 전 갱신' -f [Math]::Floor($s / 60)) }
-  return ('{0}시간 전 갱신' -f [Math]::Floor($s / 3600))
+  if ($s -lt 60) { return (Get-Label '방금 갱신' 'Updated just now') }
+  if ($s -lt 3600) { return ((Get-Label '{0}분 전 갱신' 'Updated {0}m ago') -f [Math]::Floor($s / 60)) }
+  return ((Get-Label '{0}시간 전 갱신' 'Updated {0}h ago') -f [Math]::Floor($s / 3600))
 }
-function RingColor($base, [double]$p) { if ($p -ge 90) { $Col.Red } elseif ($p -ge 70) { $Col.Amber } else { $base } }
+function RingColor($base, [double]$p) { if ($isCodex -and (V 'status') -ne 'ok') { return $Col.Dim }; if ($p -ge 90) { $Col.Red } elseif ($p -ge 70) { $Col.Amber } else { $base } }
 function Ring($g, [float]$cx, [float]$cy, [float]$r, [float]$sw, $color, [double]$pct) {
   $rect = New-Object Drawing.RectangleF(($cx - $r), ($cy - $r), ($r * 2), ($r * 2))
   $tp = New-Object Drawing.Pen(([Drawing.Color]::FromArgb(50, $color.R, $color.G, $color.B)), $sw); $g.DrawEllipse($tp, $rect); $tp.Dispose()
@@ -293,14 +342,19 @@ function Ring($g, [float]$cx, [float]$cy, [float]$r, [float]$sw, $color, [double
 
 function Draw-Header($g, [float]$W, [float]$y) {
   $cy = $y + (Px 22)
-  T $g 'Claude' $Fnt.Title $Col.Txt (Px 20) $cy
+  $title = if ($isCodex) { 'Codex' } else { 'Claude' }
+  Draw-Logo $g $title ($Cfg.Theme -eq 'light') (Px 16) $cy
+  T $g $title $Fnt.Title $Col.Txt (Px 39) $cy
   $plan = Plan-Text
-  if ($plan) { T $g $plan $Fnt.Lbl $Col.Sec ((Px 20) + (TW 'Claude' $Fnt.Title) + (Px 8)) $cy }
+  $planX = (Px 46) + (TW $title $Fnt.Title)
+  $dx = if ($lastColumn) { $W - (Px 82) } else { $W - (Px 20) }
+  if ($plan -and ($planX + (TW $plan $Fnt.Sec)) -lt ($dx - (Px 5))) { T $g $plan $Fnt.Sec $Col.Sec $planX $cy }
   # 우측: 상태 점 / 새로고침 / 더보기(...)
   $st = V 'status'
-  $dc = switch -Regex ($st) { '^ok$' { $Col.Ok } '^(429|error)$' { $Col.Amber } '^(auth|expired|nocred|credwrite)$' { $Col.Red } default { $Col.Track } }
-  $r = Px 4; $dx = $W - (Px 88)
+  $dc = switch -Regex ($st) { '^ok$' { $Col.Ok } '^(429|error)$' { $Col.Amber } '^(auth|expired|nocred|credwrite|missing|unavailable)$' { $Col.Red } default { $Col.Track } }
+  $r = Px 4
   FillRound $g $dc ($dx - $r) ($cy - $r) ($r * 2) ($r * 2) $r
+  if (!$lastColumn) { return $y + (Px $Lay.Header) }
   $bx = $W - (Px 56); $br = Px 12
   $hov = ($script:hover -eq 'refresh')
   if ($hov) { FillRound $g $Col.Hover ($bx - $br) ($cy - $br) ($br * 2) ($br * 2) $br }
@@ -328,10 +382,11 @@ function Draw-Header($g, [float]$W, [float]$y) {
 # 작은 링 + 라벨/남은 시간 (한 칸)
 function Draw-MiniRing($g, [float]$x0, [float]$y, $id, $label, $row, $base) {
   $cy = $y + (Px 34); $r = Px 20
-  if ($script:hover -eq $id) { FillRound $g $Col.Hover ($x0 - (Px 8)) ($y + (Px 4)) (Px 128) (Px 60) (Px 10) }
+  if ($script:hover -eq $(if ($isCodex) { "cx$id" } else { $id })) { FillRound $g $Col.Hover ($x0 - (Px 8)) ($y + (Px 4)) (Px 128) (Px 60) (Px 10) }
   $shown = Anim $row.Key
   Ring $g ($x0 + $r) $cy $r (Px 5) (RingColor $base $row.Pct) $shown
-  T $g ('{0:0}' -f $shown) $Fnt.Pct $Col.Txt ($x0 + $r) $cy 'C'
+  $val = if (Has-Value $row.Key) { '{0:0}' -f $shown } else { '–' }
+  T $g $val $Fnt.Pct $Col.Txt ($x0 + $r) $cy 'C'
   T $g $label $Fnt.Lbl $Col.Txt ($x0 + (Px 52)) ($cy - (Px 8))
   T $g (KoLeft $row.Ts) $Fnt.Sec $Col.Dim2 ($x0 + (Px 52)) ($cy + (Px 10))
   Reg $id ($x0 - (Px 8)) ($y + (Px 4)) (Px 128) (Px 60) ''
@@ -341,12 +396,12 @@ function Draw-MiniRing($g, [float]$x0, [float]$y, $id, $label, $row, $base) {
 function Draw-Compact($g, [float]$W, [float]$y) {
   foreach ($row in (Get-Rows)) {
     $base = if ($row.Key -eq 'five') { $Col.Five } elseif ($row.Key -eq 'week') { $Col.Week } else { $Col.Model }
-    $label = if ($row.Key -eq 'five') { '5시간' } elseif ($row.Key -eq 'week') { '주간' } else { "$($row.Label) 주간" }
+    $label = if ($row.Key -eq 'five') { (Get-Label '5시간' '5-hour') } elseif ($row.Key -eq 'week') { (Get-Label '주간' 'Weekly') } else { (Get-Label "$($row.Label) 주간" "$($row.Label) weekly") }
     $c = RingColor $base $row.Pct; $shown = Anim $row.Key; $h = Px 34
-    if ($script:hover -eq $row.Id) { FillRound $g $Col.Hover (Px 8) $y ($W - (Px 16)) $h (Px 8) }
+    if ($script:hover -eq $(if ($isCodex) { "cx$($row.Id)" } else { $row.Id })) { FillRound $g $Col.Hover (Px 8) $y ($W - (Px 16)) $h (Px 8) }
     $cy = $y + (Px 11)
     T $g $label $Fnt.Lbl $Col.Txt (Px 20) $cy
-    $val = '{0:0}%' -f $shown
+    $val = if (Has-Value $row.Key) { '{0:0}%' -f $shown } else { '–' }
     T $g $val $Fnt.Pct $Col.Txt ($W - (Px 20)) $cy 'F'
     $sub = KoLeft $row.Ts
     if ($sub) { T $g $sub $Fnt.Sec $Col.Dim2 ($W - (Px 20) - (TW $val $Fnt.Pct) - (Px 8)) $cy 'F' }
@@ -359,16 +414,21 @@ function Draw-Compact($g, [float]$W, [float]$y) {
   $y += Px 4
   $dp = New-Object Drawing.Pen($Col.Div, 1); $g.DrawLine($dp, (Px 20), $y, ($W - (Px 20)), $y); $dp.Dispose()
   $y += Px 4
-  $raw = "$(V 't_raw')".Split(','); $sum = 0.0
-  foreach ($x in $raw) { $n = 0.0; if ([double]::TryParse($x, [ref]$n)) { $sum += $n } }
-  $cy = $y + (Px 15)
-  if (Has-Credit) {
-    T $g '크레딧' $Fnt.Lbl $Col.Sec (Px 20) $cy
-    T $g (Money (V 'cr_used')) $Fnt.Pct $Col.Txt ((Px 20) + (TW '크레딧' $Fnt.Lbl) + (Px 6)) $cy
+  if ($isCodex) {
+    T $g ((Get-Label '5시간 ' '5h ') + (Reset-Clock 'five')) $Fnt.Sec $Col.Sec (Px 16) ($y + (Px 15))
+    T $g ((Get-Label '주간 ' 'Week ') + (Reset-Clock 'week')) $Fnt.Sec $Col.Sec ($W - (Px 16)) ($y + (Px 15)) 'F'
+  } else {
+    $raw = "$(V 't_raw')".Split(','); $sum = 0.0
+    foreach ($x in $raw) { $n = 0.0; if ([double]::TryParse($x, [ref]$n)) { $sum += $n } }
+    $cy = $y + (Px 15)
+    if (Has-Credit) {
+      T $g (Get-Label '크레딧' 'Credits') $Fnt.Lbl $Col.Sec (Px 20) $cy
+      T $g (Money (V 'cr_used')) $Fnt.Pct $Col.Txt ((Px 20) + (TW (Get-Label '크레딧' 'Credits') $Fnt.Lbl) + (Px 6)) $cy
+    }
+    $tv = Human $sum
+    T $g $tv $Fnt.Pct $Col.Txt ($W - (Px 20)) $cy 'F'
+    T $g (Get-Label '오늘 토큰' 'Tokens today') $Fnt.Lbl $Col.Sec ($W - (Px 20) - (TW $tv $Fnt.Pct) - (Px 6)) $cy 'F'
   }
-  $tv = Human $sum
-  T $g $tv $Fnt.Pct $Col.Txt ($W - (Px 20)) $cy 'F'
-  T $g '오늘 토큰' $Fnt.Lbl $Col.Sec ($W - (Px 20) - (TW $tv $Fnt.Pct) - (Px 6)) $cy 'F'
   $y += Px 30
   $st = V 'status'
   if ($st -in 'ok', '-', 'init') { T $g (AgeText) $Fnt.Sec $Col.Dim2 ($W / 2) ($y + (Px 8)) 'C' }
@@ -388,20 +448,47 @@ function Draw-Card($g) {
   if ([Environment]::OSVersion.Version.Build -lt 22000) {
     $pen = New-Object Drawing.Pen($Col.Border, 1); $g.DrawRectangle($pen, 0, 0, ($form.ClientSize.Width - 1), ($form.ClientSize.Height - 1)); $pen.Dispose()
   }
+  $services = @(Get-Services)
+  $width = [float]($W / $services.Count)
+  for ($i = 0; $i -lt $services.Count; $i++) {
+    $saved = $g.Save()
+    try {
+      $offset = [int]($width * $i)
+      $g.TranslateTransform($offset, 0)
+      Draw-Column $g $width $services[$i] $offset ($i -eq ($services.Count - 1))
+    } finally { $g.Restore($saved) }
+  }
+  if ($services.Count -eq 2) {
+    $pen = New-Object Drawing.Pen($Col.Div, 1)
+    $g.DrawLine($pen, $width, (Px 10), $width, ($form.ClientSize.Height - (Px 10)))
+    $pen.Dispose()
+  }
+  if ($script:flashUntil -gt [DateTime]::Now) {
+    $a = [int](90 + 165 * (0.5 + 0.5 * [Math]::Sin([Environment]::TickCount / 110.0)))
+    $pen = New-Object Drawing.Pen(([Drawing.Color]::FromArgb($a, $Col.Red.R, $Col.Red.G, $Col.Red.B)), (Px 3))
+    $g.DrawRectangle($pen, (Px 1.5), (Px 1.5), ($form.ClientSize.Width - (Px 3)), ($form.ClientSize.Height - (Px 3))); $pen.Dispose()
+  }
+}
+
+function Draw-Column($g, $W, $service, $columnOffset, $lastColumn) {
+  # GDI+ 도형은 TranslateTransform, TextRenderer와 히트 영역은 픽셀 오프셋을 사용한다.
+  $isCodex = $service -eq 'codex'
+  $columnData = if ($isCodex) { $script:Codex } else { $script:D }
   $y = Draw-Header $g $W ([float]0)
-  if ($Cfg.Compact) { Draw-Compact $g $W $y } else {
+  if ($Cfg.Compact) { Draw-Compact $g $W $y; return }
   $rows = Get-Rows
   $rw = $rows | Where-Object { $_.Key -eq 'week' } | Select-Object -First 1
   $r5 = $rows | Where-Object { $_.Key -eq 'five' } | Select-Object -First 1
-  $m0 = $rows | Where-Object { $_.Id -eq 'm0' } | Select-Object -First 1
+  $m0 = $rows | Where-Object { $_.Id -like 'm*' } | Sort-Object Pct -Descending | Select-Object -First 1
 
   # 큰 링: 주간
   $cx = $W / 2; $cy = $y + (Px 78); $R = Px 62
-  if ($script:hover -eq 'rw') { FillRound $g $Col.Hover ($cx - (Px 100)) ($y + (Px 6)) (Px 200) (Px 168) (Px 14) }
+  if ($script:hover -eq $(if ($isCodex) { 'cxrw' } else { 'rw' })) { FillRound $g $Col.Hover ($cx - (Px 100)) ($y + (Px 6)) (Px 200) (Px 168) (Px 14) }
   $shown = Anim 'week'
   Ring $g $cx $cy $R (Px 13) (RingColor $Col.Week $rw.Pct) $shown
-  T $g ('{0:0}%' -f $shown) $Fnt.Big $Col.Txt $cx ($cy - (Px 6)) 'C' 44
-  T $g '주간' $Fnt.Lbl $Col.Sec $cx ($cy + (Px 22)) 'C'
+  $val = if (Has-Value 'week') { '{0:0}%' -f $shown } else { '–' }
+  T $g $val $Fnt.Big $Col.Txt $cx ($cy - (Px 6)) 'C' 44
+  T $g (Get-Label '주간' 'Weekly') $Fnt.Lbl $Col.Sec $cx ($cy + (Px 22)) 'C'
   T $g (ResetText $rw.Ts) $Fnt.Lbl $Col.Sec $cx ($cy + $R + (Px 24)) 'C'
   Reg 'rw' ($cx - (Px 100)) ($y + (Px 6)) (Px 200) (Px 168) ''
   $y += Px 198
@@ -409,23 +496,30 @@ function Draw-Card($g) {
   # 구분선 + 작은 링 2개 (5시간 / 최다 모델 주간)
   $dp = New-Object Drawing.Pen($Col.Div, 1)
   $g.DrawLine($dp, (Px 20), $y, ($W - (Px 20)), $y)
-  Draw-MiniRing $g (Px 20) $y 'r5' '5시간' $r5 $Col.Five
-  if ($m0) { Draw-MiniRing $g (Px 146) $y 'm0' ("$($m0.Label) 주간") $m0 $Col.Model }
+  Draw-MiniRing $g (Px 20) $y 'r5' (Get-Label '5시간' '5-hour') $r5 $Col.Five
+  if ($m0) { Draw-MiniRing $g (Px 146) $y 'm0' ((Get-Label "$($m0.Label) 주간" "$($m0.Label) weekly")) $m0 $Col.Model }
   $y += Px 68
   $g.DrawLine($dp, (Px 20), $y, ($W - (Px 20)), $y); $dp.Dispose()
 
-  # 크레딧 / 오늘 토큰
-  $raw = "$(V 't_raw')".Split(','); $sum = 0.0
-  foreach ($x in $raw) { $n = 0.0; if ([double]::TryParse($x, [ref]$n)) { $sum += $n } }
-  $x1 = Px 20
-  if (Has-Credit) {
-    T $g '크레딧' $Fnt.Lbl $Col.Sec $x1 ($y + (Px 20))
-    $val = Money (V 'cr_used'); T $g $val $Fnt.Val $Col.Txt $x1 ($y + (Px 44))
-    if (Has-CreditLimit) { T $g ('/ ' + (Money (V 'cr_limit'))) $Fnt.Sec $Col.Dim2 ($x1 + (TW $val $Fnt.Val) + (Px 5)) ($y + (Px 45)) }
-    $x1 = Px 146
+  if ($isCodex) {
+    T $g (Get-Label '5시간 리셋' '5-hour reset') $Fnt.Lbl $Col.Sec (Px 20) ($y + (Px 20))
+    T $g (Reset-Clock 'five') $Fnt.Pct $Col.Txt (Px 20) ($y + (Px 44))
+    T $g (Get-Label '주간 리셋' 'Weekly reset') $Fnt.Lbl $Col.Sec (Px 146) ($y + (Px 20))
+    T $g (Reset-Clock 'week') $Fnt.Pct $Col.Txt (Px 146) ($y + (Px 44))
+  } else {
+    # 크레딧 / 오늘 토큰
+    $raw = "$(V 't_raw')".Split(','); $sum = 0.0
+    foreach ($x in $raw) { $n = 0.0; if ([double]::TryParse($x, [ref]$n)) { $sum += $n } }
+    $x1 = Px 20
+    if (Has-Credit) {
+      T $g (Get-Label '크레딧' 'Credits') $Fnt.Lbl $Col.Sec $x1 ($y + (Px 20))
+      $val = Money (V 'cr_used'); T $g $val $Fnt.Val $Col.Txt $x1 ($y + (Px 44))
+      if (Has-CreditLimit) { T $g ('/ ' + (Money (V 'cr_limit'))) $Fnt.Sec $Col.Dim2 ($x1 + (TW $val $Fnt.Val) + (Px 5)) ($y + (Px 45)) }
+      $x1 = Px 146
+    }
+    T $g (Get-Label '오늘 토큰' 'Tokens today') $Fnt.Lbl $Col.Sec $x1 ($y + (Px 20))
+    T $g (Human $sum) $Fnt.Val $Col.Txt $x1 ($y + (Px 44))
   }
-  T $g '오늘 토큰' $Fnt.Lbl $Col.Sec $x1 ($y + (Px 20))
-  T $g (Human $sum) $Fnt.Val $Col.Txt $x1 ($y + (Px 44))
   $y += Px 70
 
   # 하단: 갱신 시각 또는 오류 상태
@@ -436,12 +530,6 @@ function Draw-Card($g) {
     T $g (Status-Text) $Fnt.Sec $c ($W / 2) ($y + (Px 8)) 'C'
     if ("$(V 'err')" -ne '-') { Reg 'err' (Px 8) ($y - (Px 6)) ($W - (Px 16)) (Px 24) '' }
   }
-  }
-  if ($script:flashUntil -gt [DateTime]::Now) {
-    $a = [int](90 + 165 * (0.5 + 0.5 * [Math]::Sin([Environment]::TickCount / 110.0)))
-    $pen = New-Object Drawing.Pen(([Drawing.Color]::FromArgb($a, $Col.Red.R, $Col.Red.G, $Col.Red.B)), (Px 3))
-    $g.DrawRectangle($pen, (Px 1.5), (Px 1.5), ($form.ClientSize.Width - (Px 3)), ($form.ClientSize.Height - (Px 3))); $pen.Dispose()
-  }
 }
 
 $form.Add_Paint({ param($s, $e) try { Draw-Card $e.Graphics } catch {} })
@@ -450,7 +538,7 @@ $form.Add_Paint({ param($s, $e) try { Draw-Card $e.Graphics } catch {} })
 # ---- 애니메이션 --------------------------------------------------------------------------
 $fast = New-Object Windows.Forms.Timer; $fast.Interval = 30
 function Kick { if (-not $fast.Enabled) { $fast.Start() } }
-function Busy { $null -ne $script:job -and -not $script:job.Handle.IsCompleted -and $script:job.Api }
+function Busy { if ($script:codexJob) { return $true }; $null -ne $script:job -and -not $script:job.Handle.IsCompleted -and $script:job.Api }
 $fast.Add_Tick({
   try {
     $moving = $false
@@ -483,14 +571,56 @@ function Read-Usage {
   Apply-Size
   try { Update-Tray } catch {}
   try { Update-Strip } catch {}
-  try { if ("$(V 'status')" -eq 'ok') { Check-Alerts } } catch {}
+  try { if ($Cfg.Services -ne "codex" -and "$(V 'status')" -eq 'ok') { Check-Alerts } } catch {}
   Kick
 }
 
 $script:job = $null
 $script:rs = [runspacefactory]::CreateRunspace(); $script:rs.Open()   # 상태(증분 스캔 위치 등) 유지용
 $script:fetchSrc = [IO.File]::ReadAllText($FetchScript)
+$script:codexJob = $null
+$script:codexSource = [IO.File]::ReadAllText((Join-Path $AppDir 'fetch-codex.ps1'))
+function Start-CodexFetch($force) {
+  if ($script:codexJob -or $Cfg.Services -eq 'claude') { return }
+  $now = NowTs
+  if ($now -lt $Cfg.CodexNext -or (!$force -and $now -lt $script:nextCodex)) { return }
+  if ($force -and $now -lt ($script:lastCodexForce + 15)) { return }
+  if ($force) { $script:lastCodexForce = $now }
+  $ps = [powershell]::Create()
+  [void]$ps.AddScript($script:codexSource)
+  $script:codexJob = @{ PS = $ps; Handle = $ps.BeginInvoke() }
+  Kick
+}
+function Complete-CodexFetch {
+  $job = $script:codexJob
+  if (!$job -or !$job.Handle.IsCompleted) { return }
+  $script:codexJob = $null
+  try { $result = $job.PS.EndInvoke($job.Handle)[0] }
+  catch { $result = $null }
+  finally { $job.PS.Dispose() }
+  if (!$result.status) { $result = @{ status = 'error' } }
+  $delay = [int]$Cfg.Interval
+  if ($result.status -eq '429') {
+    $Cfg.CodexBackoff = [Math]::Min(1800, [Math]::Max(300, 2 * [int]$Cfg.CodexBackoff))
+    $delay = $Cfg.CodexBackoff
+  } else { $Cfg.CodexBackoff = 0 }
+  # 429 대기만 재시작 후에도 적용한다. 응답 원문과 로그인 정보는 저장하지 않는다.
+  $script:nextCodex = (NowTs) + $delay
+  if ($Cfg.CodexBackoff -or $Cfg.CodexNext) {
+    $Cfg.CodexNext = if ($Cfg.CodexBackoff) { $script:nextCodex } else { 0 }
+    Save-Settings
+  }
+  if ($result.status -in '429','error') { $script:Codex.status = $result.status }
+  else { $script:Codex = $result }
+  if ($result.status -eq 'ok' -and $Cfg.Services -ne 'claude') { Check-Alerts $true }
+  Apply-Size
+  Update-Tray
+  Update-Strip
+  $form.Invalidate()
+}
 function Start-Fetch([bool]$force = $false) {
+  Start-CodexFetch $force
+  if ($Cfg.Services -eq 'codex') { return }
   if ($script:job) { if (-not $script:job.Handle.IsCompleted) { return }; try { $script:job.PS.Dispose() } catch {} }
   $n = 0L; $apiDue = $force -or -not [int64]::TryParse("$(V 'next_api')", [ref]$n) -or $n -le (NowTs)
   $ps = [powershell]::Create(); $ps.Runspace = $script:rs
@@ -500,6 +630,7 @@ function Start-Fetch([bool]$force = $false) {
   if ($apiDue) { Kick }
 }
 function Check-Job {
+  Complete-CodexFetch
   if ($script:job -and $script:job.Handle.IsCompleted -and -not $script:job.Read) {
     $script:job.Read = $true
     try { [void]$script:job.PS.EndInvoke($script:job.Handle) } catch {}
@@ -526,13 +657,12 @@ function Set-TrayIcon([double]$pct, $color) {
   $script:trayHandle = $h; $bmp.Dispose()
 }
 function Update-Tray {
-  $five = ToPct (V 'five'); $wk = ToPct (V 'week')
-  $mx = 0.0; foreach ($m in $script:Models) { if ($m.Pct -gt $mx) { $mx = $m.Pct } }
-  $t = "Claude 5h $('{0:0}' -f $five)% · 주 $('{0:0}' -f $wk)%"
-  if ($script:Models.Count -gt 0) { $t += " · 모델 최대 $('{0:0}' -f $mx)%" }
-  if ($t.Length -gt 63) { $t = $t.Substring(0, 63) }
-  $tray.Text = $t
-  Set-TrayIcon $five (PctColor ([Math]::Max($five, [Math]::Max($wk, $mx))))
+  $groups = @(Get-Summary $false)
+  $t = ($groups | ForEach-Object { "$($_.Name) $($_.Text)" }) -join '  '
+  $tray.Text = $t.Substring(0, [Math]::Min(63, $t.Length))
+  $peak = 0.0
+  foreach ($group in $groups) { $peak = [Math]::Max($peak, [double]$group.Peak) }
+  Set-TrayIcon $groups[0].Five (PctColor $peak)
 }
 
 
@@ -560,28 +690,32 @@ function Flash-Widget {
   [void][CUW.Native]::SetWindowPos($form.Handle, [IntPtr](-1), 0, 0, 0, 0, 0x0013)
   Kick
 }
-function Check-Alerts {
+function Check-Alerts([bool]$isCodex = $false) {
+  $columnData = if ($isCodex) { $script:Codex } else { $script:D }
+  $provider = if ($isCodex) { 'Codex' } else { 'Claude' }
   $now = NowTs
   foreach ($row in (Get-Rows)) {
-    $p = [double]$row.Pct; $ts = "$($row.Ts)"; $name = if ($row.Key -eq 'five') { '5시간' } elseif ($row.Key -eq 'week') { '주간' } else { "$($row.Label) 주간" }
+    $p = [double]$row.Pct; $ts = "$($row.Ts)"; $name = if ($row.Key -eq 'five') { (Get-Label '5시간' '5-hour') } elseif ($row.Key -eq 'week') { (Get-Label '주간' 'Weekly') } else { (Get-Label "$($row.Label) 주간" "$($row.Label) weekly") }
+    $key = if ($isCodex) { "codex:$($row.Key)" } else { $row.Key }
+    $name = "$provider · $name"
     $left = LeftFromTs $ts
     # 1) 기준치 알림 (리셋 주기마다 단계별 1회)
-    if ($p -ge 100 -and -not (Notified "$($row.Key)|$ts|full")) {
-      Mark "$($row.Key)|$ts|full"; Mark "$($row.Key)|$ts|alert"; Mark "$($row.Key)|$ts|warn"
-      $extra = if (Has-Credit) { ' 지금부터는 추가 사용 크레딧(유료)으로 넘어갈 수 있어요.' } else { '' }
-      Toast "$name 한도 도달" "리셋: $left.$extra" $true; Flash-Widget
+    if ($p -ge 100 -and -not (Notified "$key|$ts|full")) {
+      Mark "$key|$ts|full"; Mark "$key|$ts|alert"; Mark "$key|$ts|warn"
+      $extra = if (Has-Credit) { (Get-Label ' 지금부터는 추가 사용 크레딧(유료)으로 넘어갈 수 있어요.' ' Extra usage may incur charges.') } else { '' }
+      Toast (Get-Label "$name 한도 도달" "$name limit reached") (Get-Label "리셋: $left.$extra" "Reset · $left.$extra") $true; Flash-Widget
     }
-    elseif ($p -ge [double]$Cfg.AlertPct -and -not (Notified "$($row.Key)|$ts|alert")) {
-      Mark "$($row.Key)|$ts|alert"; Mark "$($row.Key)|$ts|warn"
-      Toast "$name 한도 $('{0:0}' -f $p)%" "곧 한도에 걸립니다 · 리셋: $left" $true; Flash-Widget
+    elseif ($p -ge [double]$Cfg.AlertPct -and -not (Notified "$key|$ts|alert")) {
+      Mark "$key|$ts|alert"; Mark "$key|$ts|warn"
+      Toast (Get-Label "$name 한도 $('{0:0}' -f $p)%" "$name limit at $('{0:0}' -f $p)%") (Get-Label "곧 한도에 걸립니다 · 리셋: $left" "Approaching limit · $left") $true; Flash-Widget
     }
-    elseif ($p -ge [double]$Cfg.WarnPct -and -not (Notified "$($row.Key)|$ts|warn")) {
-      Mark "$($row.Key)|$ts|warn"
-      Toast "$name 한도 $('{0:0}' -f $p)%" "리셋: $left" $false
+    elseif ($p -ge [double]$Cfg.WarnPct -and -not (Notified "$key|$ts|warn")) {
+      Mark "$key|$ts|warn"
+      Toast (Get-Label "$name 한도 $('{0:0}' -f $p)%" "$name limit at $('{0:0}' -f $p)%") (Get-Label "리셋: $left" "Reset · $left") $false
     }
     # 2) 속도 예측: 최근 10~90분 기울기로 한도 도달 시점 추정
-    if (-not $script:hist.ContainsKey($row.Key)) { $script:hist[$row.Key] = New-Object System.Collections.ArrayList }
-    $h = $script:hist[$row.Key]
+    if (-not $script:hist.ContainsKey($key)) { $script:hist[$key] = New-Object System.Collections.ArrayList }
+    $h = $script:hist[$key]
     if ($h.Count -gt 0 -and [double]$h[$h.Count - 1][1] -gt $p + 5) { $h.Clear() }          # 리셋됨
     [void]$h.Add(@($now, $p))
     while ($h.Count -gt 0 -and $now - [int64]$h[0][0] -gt 5400) { $h.RemoveAt(0) }
@@ -590,10 +724,10 @@ function Check-Alerts {
       if ($dt -ge 600 -and $p -gt $p0) {
         $eta = (100 - $p) / (($p - $p0) / $dt)
         $n = 0L; $toReset = if ([int64]::TryParse($ts, [ref]$n)) { $n - $now } else { [int64]::MaxValue }
-        if ($eta -lt 3600 -and $eta -lt $toReset -and -not (Notified "$($row.Key)|$ts|pace")) {
-          Mark "$($row.Key)|$ts|pace"
+        if ($eta -lt 3600 -and $eta -lt $toReset -and -not (Notified "$key|$ts|pace")) {
+          Mark "$key|$ts|pace"
           $m = [Math]::Max(1, [Math]::Round($eta / 60))
-          Toast "이 속도면 약 $($m)분 뒤 $name 한도" "지금 $('{0:0}' -f $p)% · 리셋: $left" $false
+          Toast (Get-Label "이 속도면 약 $($m)분 뒤 $name 한도" "$name limit in about $m min") (Get-Label "지금 $('{0:0}' -f $p)% · 리셋: $left" "Currently at $('{0:0}' -f $p)% · $left") $false
         }
       }
     }
@@ -605,7 +739,7 @@ function Check-Alerts {
     if ($seen -lt 0 -or $u -lt $seen) { $Cfg.CreditSeen = $u; Save-Settings }          # 첫 실행 / 월 초기화
     elseif ($u -gt $seen + 0.004 -and $Cfg.CreditAlert -and [DateTime]::Now -gt $script:lastCreditNote.AddMinutes(30)) {
       $script:lastCreditNote = [DateTime]::Now
-      Toast "추가 사용 크레딧 사용 중" "이번 달 $(Money $u) (+$(Money ($u - $seen))). 한도를 넘긴 사용분은 유료입니다." $true
+      Toast (Get-Label "Claude · 추가 사용 크레딧 사용 중" "Claude · Using extra credits") (Get-Label "이번 달 $(Money $u) (+$(Money ($u - $seen))). 한도를 넘긴 사용분은 유료입니다." "This month $(Money $u) (+$(Money ($u - $seen))). Extra usage is billed.") $true
       $Cfg.CreditSeen = $u; Save-Settings
     }
   }
@@ -616,6 +750,17 @@ $tray.Add_BalloonTipClicked({ $form.Show(); Flash-Widget })
 $script:menu = New-Object Windows.Forms.ContextMenuStrip
 $menu.ShowCheckMargin = $true; $menu.ShowImageMargin = $false
 $mi = $menu.Items.Add('지금 갱신'); $mi.Add_Click({ Start-Fetch $true })
+$miServices = New-Object Windows.Forms.ToolStripMenuItem('표시 서비스')
+foreach ($z in @(@('auto','자동'), @('both','Claude + Codex'), @('claude','Claude만'), @('codex','Codex만'))) {
+  $it = New-Object Windows.Forms.ToolStripMenuItem($z[1]); $it.Tag = $z[0]
+  $it.Add_Click({
+    param($s)
+    $Cfg.Services = $s.Tag; Save-Settings
+    Apply-Size; $form.Invalidate(); Update-Tray; Update-Strip; Start-Fetch $false
+  })
+  [void]$miServices.DropDownItems.Add($it)
+}
+[void]$menu.Items.Add($miServices)
 $miTheme = New-Object Windows.Forms.ToolStripMenuItem('테마')
 foreach ($z in @(@('light', '라이트'), @('dark', '다크'))) {
   $it = New-Object Windows.Forms.ToolStripMenuItem($z[1]); $it.Tag = $z[0]
@@ -647,9 +792,9 @@ foreach ($v in 1.0, 0.96, 0.85, 0.7) {
   $it.Add_Click({ param($s) $Cfg.Opacity = [double]$s.Tag; $form.Opacity = $Cfg.Opacity; Save-Settings }); [void]$miOp.DropDownItems.Add($it)
 }
 [void]$menu.Items.Add($miOp)
-$miRef = New-Object Windows.Forms.ToolStripMenuItem('만료된 토큰 자동 갱신')
+$miRef = New-Object Windows.Forms.ToolStripMenuItem('Claude 만료 토큰 자동 갱신')
 $miRef.Add_Click({ $Cfg.AutoRefresh = -not $Cfg.AutoRefresh; Save-Settings }); [void]$menu.Items.Add($miRef)
-$miAl = New-Object Windows.Forms.ToolStripMenuItem('알림')
+$miAl = New-Object Windows.Forms.ToolStripMenuItem('AI 사용량 알림')
 $miAlOn = New-Object Windows.Forms.ToolStripMenuItem('알림 켜기'); $miAlOn.Add_Click({ $Cfg.Alerts = -not $Cfg.Alerts; Save-Settings }); [void]$miAl.DropDownItems.Add($miAlOn)
 [void]$miAl.DropDownItems.Add('-')
 foreach ($z in @(@(80, 95), @(85, 95), @(90, 98))) {
@@ -658,19 +803,88 @@ foreach ($z in @(@(80, 95), @(85, 95), @(90, 98))) {
 }
 [void]$miAl.DropDownItems.Add('-')
 $miPace = New-Object Windows.Forms.ToolStripMenuItem('사용 속도 예측 알림'); $miPace.Add_Click({ $Cfg.PaceWarn = -not $Cfg.PaceWarn; Save-Settings }); [void]$miAl.DropDownItems.Add($miPace)
-$miCr = New-Object Windows.Forms.ToolStripMenuItem('추가 크레딧 사용 알림'); $miCr.Add_Click({ $Cfg.CreditAlert = -not $Cfg.CreditAlert; Save-Settings }); [void]$miAl.DropDownItems.Add($miCr)
+$miCr = New-Object Windows.Forms.ToolStripMenuItem('추가 크레딧 사용 알림 (Claude)'); $miCr.Add_Click({ $Cfg.CreditAlert = -not $Cfg.CreditAlert; Save-Settings }); [void]$miAl.DropDownItems.Add($miCr)
 [void]$miAl.DropDownItems.Add('-')
-$mi = $miAl.DropDownItems.Add('알림 테스트'); $mi.Add_Click({ $old = $Cfg.Alerts; $Cfg.Alerts = $true; Toast '5시간 한도 95%' '알림 테스트입니다 · 실제 한도가 이 정도면 이렇게 알려 드려요.' $true; Flash-Widget; $Cfg.Alerts = $old })
+$mi = $miAl.DropDownItems.Add('알림 테스트'); $mi.Add_Click({ $old = $Cfg.Alerts; $Cfg.Alerts = $true; Toast (Get-Label '5시간 한도 95%' '5-hour limit at 95%') (Get-Label '알림 테스트입니다 · 실제 한도가 이 정도면 이렇게 알려 드려요.' 'This is a test of your AI usage alerts.') $true; Flash-Widget; $Cfg.Alerts = $old })
 [void]$menu.Items.Add($miAl)
 $miStrip = New-Object Windows.Forms.ToolStripMenuItem('작업표시줄에 요약 표시')
 $miStrip.Add_Click({ $Cfg.TaskbarStrip = -not $Cfg.TaskbarStrip; Save-Settings; Update-Strip }); [void]$menu.Items.Add($miStrip)
+$miWeekly = New-Object Windows.Forms.ToolStripMenuItem('작업표시줄에 주간만 표시')
+$miWeekly.Add_Click({ $Cfg.WeeklyOnly = !$Cfg.WeeklyOnly; Save-Settings; Update-Strip })
+[void]$menu.Items.Add($miWeekly)
 $miAuto = New-Object Windows.Forms.ToolStripMenuItem('Windows 시작 시 실행')
 $miAuto.Add_Click({ Set-AutoStart (-not (Test-AutoStart)) }); [void]$menu.Items.Add($miAuto)
 [void]$menu.Items.Add('-')
 $mi = $menu.Items.Add('오류 로그 열기'); $mi.Add_Click({ $lp = Join-Path $DataDir 'fetch.log'; if (Test-Path $lp) { Start-Process notepad.exe $lp } })
 $mi = $menu.Items.Add('데이터 폴더 열기'); $mi.Add_Click({ Start-Process explorer.exe $DataDir })
 $mi = $menu.Items.Add('종료'); $mi.Add_Click({ $form.Close() })
+$miLanguage = New-Object Windows.Forms.ToolStripMenuItem('언어 / Language')
+foreach ($lang in @(@('ko','한국어'), @('en','English'))) {
+  $item = New-Object Windows.Forms.ToolStripMenuItem($lang[1])
+  $item.Tag = $lang[0]
+  $item.Add_Click({
+    param($sender)
+    $Cfg.Language = $sender.Tag
+    Save-Settings
+    $form.Invalidate()
+    Update-Strip
+  })
+  [void]$miLanguage.DropDownItems.Add($item)
+}
+$menu.Items.Insert(2, $miLanguage)
+$menuLabels = @{
+  '지금 갱신' = 'Refresh now'
+  '표시 서비스' = 'Services'
+  '자동' = 'Auto'
+  'Claude만' = 'Claude only'
+  'Codex만' = 'Codex only'
+  '테마' = 'Theme'
+  '라이트' = 'Light'
+  '다크' = 'Dark'
+  '크기' = 'Size'
+  '기본' = 'Standard'
+  '작게 (가로 막대)' = 'Compact (bars)'
+  '표시 방식' = 'Window position'
+  '바탕화면에 두기 (다른 창 뒤)' = 'Desktop (behind windows)'
+  '일반 창' = 'Normal'
+  '항상 위' = 'Always on top'
+  '한도 조회 주기' = 'Refresh interval'
+  '투명도' = 'Opacity'
+  'Claude 만료 토큰 자동 갱신' = 'Refresh expired Claude tokens'
+  'AI 사용량 알림' = 'AI usage alerts'
+  '알림 켜기' = 'Enable alerts'
+  '사용 속도 예측 알림' = 'Predict time to limit'
+  '추가 크레딧 사용 알림 (Claude)' = 'Extra credit usage (Claude)'
+  '알림 테스트' = 'Test notification'
+  '작업표시줄에 요약 표시' = 'Show taskbar summary'
+  '작업표시줄에 주간만 표시' = 'Show weekly limits only'
+  'Windows 시작 시 실행' = 'Launch at login'
+  '오류 로그 열기' = 'Open error log'
+  '데이터 폴더 열기' = 'Open data folder'
+  '종료' = 'Quit'
+}
+$originalLabels = @{}
+function Update-MenuLanguage($items) {
+  foreach ($item in $items) {
+    if ($item -isnot [Windows.Forms.ToolStripMenuItem]) { continue }
+    if (!$originalLabels.ContainsKey($item)) { $originalLabels[$item] = $item.Text }
+    $label = $originalLabels[$item]
+    if ($Cfg.Language -eq 'en') {
+      if ($menuLabels.ContainsKey($label)) { $label = $menuLabels[$label] }
+      elseif ($label -match '^(\d+)분$') { $label = "$($Matches[1]) min" }
+      elseif ($label -match '^경고 (\d+)% · 위험 (\d+)%$') { $label = "Warning $($Matches[1])% · Critical $($Matches[2])%" }
+    }
+    $item.Text = $label
+    if ($item.HasDropDownItems) { Update-MenuLanguage $item.DropDownItems }
+  }
+}
 $menu.Add_Opening({
+  Update-MenuLanguage $menu.Items
+  foreach ($i in $miLanguage.DropDownItems) { $i.Checked = $i.Tag -eq $Cfg.Language }
+  foreach ($i in $miServices.DropDownItems) { $i.Checked = $i.Tag -eq $Cfg.Services }
+  $miWeekly.Checked = $Cfg.WeeklyOnly
+  $miWeekly.Enabled = $Cfg.TaskbarStrip
+  $miRef.Enabled = $miCr.Enabled = $Cfg.Services -ne 'codex'
   foreach ($i in $miSize.DropDownItems) { $i.Checked = (($i.Tag -eq 'compact') -eq [bool]$Cfg.Compact) }
   foreach ($i in $miTheme.DropDownItems) { $i.Checked = ("$($i.Tag)" -eq "$($Cfg.Theme)") }
   $miStrip.Checked = [bool]$Cfg.TaskbarStrip; $miRef.Checked = [bool]$Cfg.AutoRefresh; $miAuto.Checked = Test-AutoStart
@@ -696,10 +910,35 @@ $script:stripInit = $false; $script:stripKey = $null
 function Taskbar-IsLight {
   try { [int](Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name SystemUsesLightTheme -ErrorAction Stop).SystemUsesLightTheme -eq 1 } catch { $false }
 }
-function Strip-Values {
-  $v = @(@{ P = (ToPct (V 'five')); Base = $Col.Five }, @{ P = (ToPct (V 'week')); Base = $Col.Week })
-  if ($script:Models.Count -gt 0) { $v += @{ P = [double]$script:Models[0].Pct; Base = $Col.Model } }
-  , $v
+function Get-Summary($weekly) {
+  foreach ($service in (Get-Services)) {
+    $columnData = if ($service -eq 'codex') { $script:Codex } else { $script:D }
+    $name = if ($service -eq 'codex') { 'Codex' } else { 'Claude' }
+    $five = ToPct (V 'five'); $week = ToPct (V 'week')
+    $peak = [Math]::Max($five, $week)
+    $label = (Get-Label '주간' 'Weekly')
+    $text = if (Has-Value 'week') { '{0:0}' -f $week } else { '–' }
+    if ($weekly) {
+      if ($text -ne '–') { $text += '%' }
+    } else {
+      $first = if (Has-Value 'five') { '{0:0}' -f $five } else { '–' }
+      $text = "$first·$text"; $label = (Get-Label '5시간 · 주간' '5-hour · Weekly')
+      if ($service -eq 'claude' -and $script:Models.Count) {
+        $model = $script:Models | Sort-Object Pct -Descending | Select-Object -First 1
+        $peak = [Math]::Max($peak, [double]$model.Pct)
+        $text += '·{0:0}' -f $model.Pct
+        $label += (Get-Label " · $($model.Name) 주간" " · $($model.Name) weekly")
+      }
+    }
+    if (!$columnData.api_ts) { $text = '–' }
+    if ($columnData.status -ne 'ok') { $label += (Get-Label ' (최신 값 없음)' ' (out of date)') }
+    @{ Name = $name; Text = $text; Label = $label; Peak = $peak; Five = $five; Stale = $columnData.status -ne 'ok' }
+  }
+}
+function Get-StripWidth($groups) {
+  $w = PxI 8
+  foreach ($group in $groups) { $w += (PxI 32) + (TW $group.Text $FntStrip) }
+  $w
 }
 function Update-Strip {
   if (-not $Cfg.TaskbarStrip) { if ($strip.Visible) { $strip.Hide() }; return }
@@ -712,8 +951,14 @@ function Update-Strip {
   $right = $r[2] - (PxI 8)
   $nw = [CUW.Native]::FindWindowEx($tb, [IntPtr]::Zero, 'TrayNotifyWnd', $null); $nr = New-Object 'int[]' 4
   if ($nw -ne [IntPtr]::Zero -and [CUW.Native]::GetWindowRect($nw, $nr) -and $nr[0] -gt $tl) { $right = $nr[0] }
-  $vals = Strip-Values
-  $w = (PxI 20); foreach ($x in $vals) { $w += (TW ('{0:0}' -f $x.P) $FntStrip) }; $w += (PxI 22) * ($vals.Count - 1)
+  $groups = @(Get-Summary $Cfg.WeeklyOnly)
+  $w = Get-StripWidth $groups
+  # 트레이 왼쪽 가용 폭의 1/5을 넘기면 주간만 표시
+  if (!$Cfg.WeeklyOnly -and $w -gt ($right - $tl) / 5) {
+    $groups = @(Get-Summary $true)
+    $w = Get-StripWidth $groups
+  }
+  $script:stripGroups = $groups
   $light = Taskbar-IsLight
   $key = if ($light) { C 254 254 253 } else { C 1 1 2 }
   if (-not $script:stripKey -or $script:stripKey -ne $key) { $strip.BackColor = $key; $strip.TransparencyKey = $key; $script:stripKey = $key }
@@ -724,21 +969,21 @@ function Update-Strip {
     [void][CUW.Native]::SetWindowLong($strip.Handle, -20, ($ex -bor 0x08000080))          # NOACTIVATE + TOOLWINDOW
   }
   [void][CUW.Native]::SetWindowPos($strip.Handle, [IntPtr](-1), ($right - $w), $tt, $w, $th, 0x0050)   # TOPMOST, 활성화 없이 표시
-  $tip = '5시간 · 주간' + $(if ($script:Models.Count -gt 0) { " · $($script:Models[0].Name) 주간" } else { '' })
+  $tip = ($groups | ForEach-Object { "$($_.Name)  $($_.Label)" }) -join "`n"
   if ($ToolTip.GetToolTip($strip) -ne $tip) { $ToolTip.SetToolTip($strip, $tip) }
   $strip.Invalidate()
 }
 function Draw-Strip($g) {
   $g.Clear($script:stripKey)
   $H = [float]$strip.ClientSize.Height; $cy = $H / 2
-  $txt = if ($script:stripLight) { C 96 100 112 } else { C 170 172 186 }
-  $x = Px 10; $first = $true
-  foreach ($v in (Strip-Values)) {
-    if (-not $first) { T $g '·' $FntStrip $txt ($x + (Px 8)) $cy 'C'; $x += Px 22 }
-    $first = $false
-    $s = '{0:0}' -f $v.P
-    T $g $s $FntStrip (RingColor $v.Base $v.P) $x $cy
-    $x += TW $s $FntStrip
+  $txt = if ($script:stripLight) { C 30 30 30 } else { C 245 245 245 }
+  $x = Px 8
+  foreach ($group in $script:stripGroups) {
+    Draw-Logo $g $group.Name $script:stripLight $x $cy
+    $x += Px 21
+    $color = if ($group.Stale) { C 135 135 135 } else { $txt }
+    T $g $group.Text $FntStrip $color $x $cy
+    $x += (TW $group.Text $FntStrip) + (Px 11)
   }
 }
 $strip.Add_Paint({ param($s, $e) try { Draw-Strip $e.Graphics } catch {} })
@@ -763,7 +1008,7 @@ $form.Add_MouseMove({ param($s, $e)
   $id = if ($r) { $r.Id } else { '' }
   if ($id -ne $script:hover) {
     $script:hover = $id
-    $form.Cursor = if ($id -eq 'refresh' -or $id -eq 'menu' -or $id -eq 'err' -or $id -match '^(r5|rw|m\d+)$') { [Windows.Forms.Cursors]::Hand } else { [Windows.Forms.Cursors]::Default }
+    $form.Cursor = if ($id -eq 'refresh' -or $id -eq 'menu' -or $id -eq 'err' -or $id -match '^(cxr5|cxrw|r5|rw|m\d+)$') { [Windows.Forms.Cursors]::Hand } else { [Windows.Forms.Cursors]::Default }
     $form.Invalidate()
   }
 })
@@ -776,7 +1021,7 @@ $form.Add_MouseUp({ param($s, $e)
     'refresh' { Start-Fetch $true }
     'menu'    { $script:menu.Show($form, $e.Location) }
     'err'     { try { [Windows.Forms.Clipboard]::SetText("$(V 'err')") } catch {} }
-    { $_ -match '^(r5|rw|m\d+)$' } { $Cfg.ShowAbs = -not $Cfg.ShowAbs; Save-Settings; $form.Invalidate() }
+    { $_ -match '^(cxr5|cxrw|r5|rw|m\d+)$' } { $Cfg.ShowAbs = -not $Cfg.ShowAbs; Save-Settings; $form.Invalidate() }
   }
 })
 $form.Add_Deactivate({ if ("$($Cfg.ZMode)" -eq 'desktop') { Apply-ZOrder } })
@@ -811,6 +1056,8 @@ $form.Add_Shown({
 $form.Add_FormClosed({
   $timer.Stop(); $fast.Stop(); $tray.Visible = $false; $tray.Dispose(); try { $strip.Close() } catch {}
   if ($script:trayHandle) { [void][CUW.Native]::DestroyIcon($script:trayHandle) }
+  if ($script:codexJob) { $script:codexJob.PS.Dispose() }
+  foreach ($image in $Logos.Values) { $image.Dispose() }
   try { $script:rs.Close() } catch {}
   try { $mutex.ReleaseMutex() } catch {}
 })

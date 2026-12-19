@@ -1,4 +1,4 @@
-# Claude Usage Bar (macOS) — Claude Code 작업 안내
+# AI Usage (macOS) — Claude Code 작업 안내
 
 Claude Code 구독 플랜 사용량(5시간 / 주간 / 모델별 주간 한도, 추가 크레딧, 오늘 토큰)을 메뉴바에 보여 주는 macOS 앱.
 사용자 가이드는 `docs/GUIDE.md`, 사용자에게 설명할 때는 그 문서의 표현을 따른다.
@@ -6,7 +6,7 @@ Claude Code 구독 플랜 사용량(5시간 / 주간 / 모델별 주간 한도, 
 ## 명령
 
 ```bash
-scripts/build-app.sh --run      # release 빌드 → ~/Applications/ClaudeUsageBar.app 설치 후 실행(기존 인스턴스 종료)
+scripts/build-app.sh --run      # release 빌드 → ~/Applications/AI Usage.app 설치 후 실행(기존 인스턴스 종료)
 swift test                      # 단위 테스트 (UsageCore)
 swift build && .build/debug/ClaudeUsageBar --snapshot <폴더>   # 실제 데이터로 패널·메뉴바·설정 PNG
 ```

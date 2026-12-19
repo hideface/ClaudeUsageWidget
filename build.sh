@@ -6,7 +6,7 @@ cd "$(dirname "$0")/installer"
 
 x86_64-w64-mingw32-windres launcher.rc -O coff -o launcher.res
 x86_64-w64-mingw32-gcc -O2 -s -municode -mwindows -finput-charset=UTF-8 -Wall \
-  -o ClaudeUsageWidget.exe launcher.c launcher.res
+  -o AIUsage.exe launcher.c launcher.res
 makensis -V2 setup.nsi
 
-ls -la ClaudeUsageWidget-Setup-*.exe
+ls -la AIUsage-Setup-*.exe

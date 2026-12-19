@@ -2,17 +2,16 @@ import AppKit
 import SwiftUI
 import UsageCore
 
-/// 메뉴바 항목. 형식은 설정(①~④)을 따르고 기본은 ④ 도넛 + 숫자 3개(5시간 · 주간 · 모델별 최고치).
-/// ③·④가 노치 뒤로 가려지면 ②로 줄이고, 10분마다·화면 구성이 바뀔 때 다시 넓혀 본다.
+/// 두 서비스는 로고와 숫자로, Claude 단독은 기존 도넛 형식으로 표시한다.
 @MainActor
 final class StatusItemController: NSObject {
+    private var language: Language { store.settings.language }
     private let store: UsageStore
     private let openSettings: () -> Void
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let popover = NSPopover()
     private var compact = false
-    /// 시작 직후 창이 뜨기 전에도 '안 보임' 알림이 와서, 한 번 보인 뒤부터만 판단한다.
-    private var hasBeenVisible = false
+    private var layoutReady = false
     private var lastExpandTry = Date.distantPast
     private var observers: [NSObjectProtocol] = []
 
@@ -37,6 +36,11 @@ final class StatusItemController: NSObject {
         }
         render()
 
+        // 첫 표시부터 노치 뒤에 숨는 경우도 초기 레이아웃 완료 후 검사한다.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            self?.layoutReady = true
+            self?.occlusionChanged()
+        }
         let nc = NotificationCenter.default
         if let w = item.button?.window {
             observers.append(nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self] _ in
@@ -53,18 +57,40 @@ final class StatusItemController: NSObject {
         return compact && s.rawValue >= MenubarStyle.threeDonuts.rawValue ? .donutActive : s
     }
 
+    func resetLayout() {
+        compact = false
+        render()
+    }
+
     func render() {
         guard let b = item.button else { return }
         let d = store.display
-        let style = effectiveStyle
-        b.image = Self.image(d, style: style, scale: NSScreen.main?.backingScaleFactor ?? 2)
-        let title = Self.titleText(d, style: style)
-        b.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
-        b.attributedTitle = NSAttributedString(string: title.isEmpty ? "" : " " + title, attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular),
-            .baselineOffset: 0.5,
-        ])
-        b.toolTip = tooltip(d)
+        let scale = b.window?.backingScaleFactor ?? 2
+        if store.settings.services == .claude {
+            let style = effectiveStyle
+            b.image = Self.image(d, style: style, scale: scale)
+            let title = Self.titleText(d, style: style)
+            b.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+            b.attributedTitle = NSAttributedString(string: title.isEmpty ? "" : " " + title, attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular),
+                .baselineOffset: 0.5,
+            ])
+        } else {
+            let summary = MenuSummary(claude: store.visibleServices != .codex ? d : nil,
+                                      codex: store.visibleServices != .claude ? store.codex : nil, weeklyOnly: compact || store.settings.weeklyOnly)
+            let renderer = ImageRenderer(content: summary.foregroundStyle(.black))
+            renderer.scale = scale
+            let image = renderer.nsImage
+            image?.isTemplate = true
+            b.title = ""
+            b.imagePosition = .imageOnly
+            b.image = image
+        }
+        var lines: [String] = []
+        if store.visibleServices != .codex { lines.append("Claude  " + tooltip(d)) }
+        if store.visibleServices != .claude { lines.append("Codex  " + tooltip(store.codex)) }
+        b.toolTip = lines.joined(separator: "\n")
+        b.setAccessibilityLabel(b.toolTip)
 
         if compact, Date().timeIntervalSince(lastExpandTry) > 600 { tryExpand() }
     }
@@ -77,9 +103,10 @@ final class StatusItemController: NSObject {
     }
 
     private func tooltip(_ d: DisplayState) -> String {
-        var parts = d.rows.map { "\($0.name) \(Format.percent($0.percent))%" }
-        if parts.isEmpty { parts = ["Claude 사용량"] }
-        if d.source == .desktopHistory { parts.append("데스크톱 앱 기록") }
+        var parts = d.rows.map { "\(language.name($0)) \(Format.percent($0.percent))%" }
+        if parts.isEmpty { parts = [FooterText.make(d, now: Date(), language: language).0] }
+        if !d.staleRowIDs.isEmpty { parts.append(language.text("최신 값 아님", "Out of date")) }
+        if d.source == .desktopHistory { parts.append(language.text("데스크톱 앱 기록", "Desktop history")) }
         return parts.joined(separator: " · ")
     }
 
@@ -121,9 +148,12 @@ final class StatusItemController: NSObject {
 
     private func occlusionChanged() {
         guard let w = item.button?.window else { return }
-        let visible = w.occlusionState.contains(.visible)
-        if visible { hasBeenVisible = true; return }
-        guard hasBeenVisible, !compact, store.settings.menubarStyle.rawValue >= MenubarStyle.threeDonuts.rawValue else { return }
+        guard layoutReady, !w.occlusionState.contains(.visible) else { return }
+        let canShrink = store.settings.services == .claude
+            ? store.settings.menubarStyle.rawValue >= MenubarStyle.threeDonuts.rawValue
+            : !store.settings.weeklyOnly
+        guard !compact, canShrink else { return }
+        lastExpandTry = Date()
         compact = true
         AppLog.write("[menubar] status item hidden (notch?) → compact")
         render()
@@ -142,17 +172,32 @@ final class StatusItemController: NSObject {
     @objc private func clicked(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
-            menu.addItem(withTitle: "지금 갱신", action: #selector(refreshNow), keyEquivalent: "r").target = self
-            menu.addItem(withTitle: "설정…", action: #selector(settingsClicked), keyEquivalent: ",").target = self
-            menu.addItem(withTitle: "데이터 폴더 열기", action: #selector(openData), keyEquivalent: "").target = self
+            menu.addItem(withTitle: language.text("지금 갱신", "Refresh now"), action: #selector(refreshNow), keyEquivalent: "r").target = self
+            menu.addItem(withTitle: language.text("설정…", "Settings…"), action: #selector(settingsClicked), keyEquivalent: ",").target = self
+            let languages = NSMenu()
+            for option in Language.allCases {
+                let item = languages.addItem(withTitle: option == .ko ? "한국어" : "English",
+                                             action: #selector(selectLanguage(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = option.rawValue
+                item.state = option == language ? .on : .off
+            }
+            menu.addItem(withTitle: "언어 / Language", action: nil, keyEquivalent: "").submenu = languages
+            menu.addItem(withTitle: language.text("데이터 폴더 열기", "Open data folder"), action: #selector(openData), keyEquivalent: "").target = self
             menu.addItem(.separator())
-            menu.addItem(withTitle: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            menu.addItem(withTitle: language.text("종료", "Quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
             item.menu = menu
             sender.performClick(nil)
             item.menu = nil
             return
         }
         if popover.isShown { popover.performClose(nil) } else { showPanel() }
+    }
+
+    @objc private func selectLanguage(_ sender: NSMenuItem) {
+        if let code = sender.representedObject as? String, let choice = Language(rawValue: code) {
+            store.settings.language = choice
+        }
     }
 
     @objc private func refreshNow() { Task { await store.refresh(force: true) } }

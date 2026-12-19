@@ -23,7 +23,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmdLine, int nShow)
     _snwprintf(script, MAX_PATH, L"%ls\\widget.ps1", dir);
     script[MAX_PATH - 1] = L'\0';
     if (GetFileAttributesW(script) == INVALID_FILE_ATTRIBUTES) {
-        MessageBoxW(NULL, L"widget.ps1 을 찾을 수 없습니다. 다시 설치해 주세요.", L"Claude Usage Widget", MB_ICONERROR);
+        MessageBoxW(NULL, L"widget.ps1 을 찾을 수 없습니다. 다시 설치해 주세요.", L"AI Usage", MB_ICONERROR);
         return 1;
     }
 
@@ -40,7 +40,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmdLine, int nShow)
 
     if (!CreateProcessW(ps, line, NULL, NULL, FALSE, CREATE_NO_WINDOW,
                         NULL, dir, &si, &pi)) {
-        MessageBoxW(NULL, L"PowerShell 을 실행하지 못했습니다.", L"Claude Usage Widget", MB_ICONERROR);
+        MessageBoxW(NULL, L"PowerShell 을 실행하지 못했습니다.", L"AI Usage", MB_ICONERROR);
         return 1;
     }
     CloseHandle(pi.hThread);

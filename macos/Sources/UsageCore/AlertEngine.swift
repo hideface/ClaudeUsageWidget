@@ -41,7 +41,7 @@ public struct AlertState: Sendable, Equatable, Codable {
 
     public init() {}
 
-    public mutating func evaluate(_ d: DisplayState, now: Date, settings s: AlertSettings) -> [AlertEvent] {
+    public mutating func evaluate(_ d: DisplayState, now: Date, settings s: AlertSettings, language: Language = .ko) -> [AlertEvent] {
         var out: [AlertEvent] = []
         let sampleTime = d.asOf ?? now
 
@@ -58,16 +58,16 @@ public struct AlertState: Sendable, Equatable, Codable {
 
             let cycle = row.resetsAt.map { "\(Int($0.timeIntervalSince1970))" } ?? "c\(cycles[row.id, default: 0])"
             let key = "\(row.id)|\(cycle)"
-            let left = Format.left(until: row.resetsAt, now: now).map { "\($0) 후 리셋" } ?? "리셋 시각 모름"
+            let left = Format.left(until: row.resetsAt, now: now, language: language).map { language.text("\($0) 후 리셋", "Resets in \($0)") } ?? language.text("리셋 시각 모름", "Reset time unavailable")
             let pct = Format.percent(p)
 
             if p >= 100, mark(key, "full", also: ["alert", "warn"]) {
-                let extra = d.credit?.enabled == true ? " 지금부터는 추가 크레딧(유료)으로 넘어갈 수 있어요." : ""
-                out.append(AlertEvent(kind: .full, title: "\(row.name) 한도 도달", body: "\(left).\(extra)"))
+                let extra = d.credit?.enabled == true ? language.text(" 지금부터는 추가 크레딧(유료)으로 넘어갈 수 있어요.", " Extra usage may incur charges.") : ""
+                out.append(AlertEvent(kind: .full, title: language.text("\(row.name) 한도 도달", "\(language.name(row)) limit reached"), body: "\(left).\(extra)"))
             } else if p >= s.dangerPct, p < 100, mark(key, "alert", also: ["warn"]) {
-                out.append(AlertEvent(kind: .danger, title: "\(row.name) 한도 \(pct)%", body: "곧 한도에 걸려요 · \(left)"))
+                out.append(AlertEvent(kind: .danger, title: language.text("\(row.name) 한도 \(pct)%", "\(language.name(row)) limit at \(pct)%"), body: language.text("곧 한도에 걸려요 · \(left)", "Approaching limit · \(left)")))
             } else if p >= s.warnPct, p < s.dangerPct, mark(key, "warn") {
-                out.append(AlertEvent(kind: .warn, title: "\(row.name) 한도 \(pct)%", body: left))
+                out.append(AlertEvent(kind: .warn, title: language.text("\(row.name) 한도 \(pct)%", "\(language.name(row)) limit at \(pct)%"), body: left))
             }
 
             if s.pace, p >= 50, p < s.dangerPct, let first = h.first, h.count >= 2 {
@@ -77,8 +77,8 @@ public struct AlertState: Sendable, Equatable, Codable {
                     let toReset = row.resetsAt.map { $0.timeIntervalSince(now) } ?? .infinity
                     if eta < 3600, eta < toReset, mark(key, "pace") {
                         let m = max(1, Int((eta / 60).rounded()))
-                        out.append(AlertEvent(kind: .pace, title: "이 속도면 약 \(m)분 뒤 \(row.name) 한도",
-                                              body: "지금 \(pct)% · \(left)"))
+                        out.append(AlertEvent(kind: .pace, title: language.text("이 속도면 약 \(m)분 뒤 \(row.name) 한도", "\(language.name(row)) limit in about \(m) min"),
+                                              body: language.text("지금 \(pct)% · \(left)", "Currently at \(pct)% · \(left)")))
                     }
                 }
             }
@@ -90,8 +90,8 @@ public struct AlertState: Sendable, Equatable, Codable {
                     lastCreditNote = now
                     let total = Format.money(used, currency: c.currency) ?? ""
                     let delta = Format.money(used - seen, currency: c.currency) ?? ""
-                    out.append(AlertEvent(kind: .credit, title: "추가 크레딧 사용 중",
-                                          body: "이번 달 \(total) (+\(delta)). 한도를 넘긴 사용분은 유료예요."))
+                    out.append(AlertEvent(kind: .credit, title: language.text("추가 크레딧 사용 중", "Using extra credits"),
+                                          body: language.text("이번 달 \(total) (+\(delta)). 한도를 넘긴 사용분은 유료예요.", "This month \(total) (+\(delta)). Extra usage is billed.")))
                     creditSeen = used
                 }
             } else if creditSeen == nil || used < creditSeen! {

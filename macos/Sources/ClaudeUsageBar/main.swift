@@ -18,8 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let store = UsageStore.live(settings: settings)
         let notifier = self.notifier
         let settingsWindow = SettingsWindowController(settings: settings, onTestAlert: {
-            Task { await notifier.post(AlertEvent(kind: .danger, title: "5시간 한도 95%",
-                                                  body: "알림 테스트예요 · 실제 한도가 이 정도면 이렇게 알려 드려요.")) }
+            Task { await notifier.post(AlertEvent(kind: .danger, title: settings.language.text("5시간 한도 95%", "5-hour limit at 95%"),
+                                                  body: settings.language.text("알림 테스트예요 · 실제 한도가 이 정도면 이렇게 알려 드려요.", "This is a test of your AI usage alerts."))) }
         })
         let status = StatusItemController(store: store, openSettings: { settingsWindow.show() })
 
@@ -40,11 +40,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 메뉴바 표시 형식이 바뀌면 바로 다시 그린다.
     private func observeStyle(_ settings: AppSettings, _ status: StatusItemController) {
-        withObservationTracking({ _ = settings.menubarStyle }, onChange: { [weak self, weak status] in
+        let services = settings.services
+        withObservationTracking({
+            _ = settings.menubarStyle
+            _ = settings.services
+            _ = settings.language
+            _ = settings.weeklyOnly
+        }, onChange: { [weak self, weak status] in
             Task { @MainActor in
                 guard let status else { return }
-                status.render()
                 self?.observeStyle(settings, status)
+                status.resetLayout()
+                if services != settings.services { await self?.store?.refresh(force: false) }
             }
         })
     }

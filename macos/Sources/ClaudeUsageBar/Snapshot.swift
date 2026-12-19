@@ -2,28 +2,47 @@ import AppKit
 import SwiftUI
 import UsageCore
 
-/// `ClaudeUsageBar --snapshot <폴더>`: 실제 데이터로 패널·설정·메뉴바 항목(①~④)을 PNG로 그리고 끝낸다(검증·문서용).
+/// `ClaudeUsageBar --snapshot <폴더>`: 실제 데이터로 패널·설정·메뉴바 항목을 PNG로 그리고 끝낸다(검증·문서용).
 @MainActor
 enum Snapshot {
     static func run(to dir: URL) async {
-        let settings = AppSettings()
-        let store = UsageStore.live(settings: settings)
-        await store.refresh(force: false)
+        let store: UsageStore
+        if let index = CommandLine.arguments.firstIndex(of: "--sample-language") {
+            guard let code = CommandLine.arguments.dropFirst(index + 1).first,
+                  let language = Language(rawValue: code) else { return }
+            store = UsageStore.sample(language: language)
+        } else {
+            store = UsageStore.live(settings: AppSettings())
+            await store.refresh(force: false)
+        }
+        let settings = store.settings
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         for scheme in [ColorScheme.light, .dark] {
             let name = scheme == .light ? "light" : "dark"
             let bg = scheme == .light ? Color.white : Color(white: 0.16)
-            save(PanelView(store: store).background(bg).environment(\.colorScheme, scheme), dir.appendingPathComponent("panel-\(name).png"))
+            saveViaWindow(PanelView(store: store).background(bg).environment(\.colorScheme, scheme),
+                          appearance: scheme == .light ? .aqua : .darkAqua,
+                          dir.appendingPathComponent("panel-\(name).png"))
             let items = VStack(alignment: .leading, spacing: 6) {
-                ForEach(MenubarStyle.allCases) { style in
-                    HStack(spacing: 10) {
-                        Text(style.label).font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 110, alignment: .leading)
-                        HStack(spacing: 4) {
-                            StatusItemController.imageView(store.display, style: style)
-                            let t = StatusItemController.titleText(store.display, style: style)
-                            if !t.isEmpty { Text(t).font(.system(size: 13).monospacedDigit()) }
+                if settings.services != .claude {
+                    ForEach([false, true], id: \.self) { weekly in
+                        HStack(spacing: 10) {
+                            Text(weekly ? settings.language.text("주간", "Weekly") : settings.language.text("전체", "All")).font(.system(size: 11)).foregroundStyle(.secondary)
+                            MenuSummary(claude: store.visibleServices != .codex ? store.display : nil,
+                                        codex: store.visibleServices != .claude ? store.codex : nil, weeklyOnly: weekly)
                         }
-                        .frame(height: 24)
+                    }
+                } else {
+                    ForEach(MenubarStyle.allCases) { style in
+                        HStack(spacing: 10) {
+                            Text(style.label(settings.language)).font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 110, alignment: .leading)
+                            HStack(spacing: 4) {
+                                StatusItemController.imageView(store.display, style: style)
+                                let t = StatusItemController.titleText(store.display, style: style)
+                                if !t.isEmpty { Text(t).font(.system(size: 13).monospacedDigit()) }
+                            }
+                            .frame(height: 24)
+                        }
                     }
                 }
             }

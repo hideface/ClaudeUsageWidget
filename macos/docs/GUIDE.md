@@ -1,15 +1,18 @@
-# Claude Usage Bar 사용 가이드
+# AI Usage 사용 가이드
 
-Claude Code 구독 플랜 사용량을 맥 메뉴바에 보여 주는 앱입니다. 5시간·주간·모델별 한도를 도넛으로 보여 주고, 한도에 가까워지면 알림을 보냅니다.
+Claude Code와 Codex 구독 한도를 맥 메뉴바에 보여 주는 앱입니다. 설정에서 두 서비스를 함께 보거나 하나만 선택할 수 있습니다.
 
-<img src="images/menubar-light.png" width="220"> <img src="images/panel-light.png" width="240">
+아래는 샘플 데이터로 캡처한 화면입니다.
+
+<img src="images/menubar-light.png" width="220"> <img src="images/panel-light.png" width="560">
 
 ---
 
 ## 1. 준비물
 
 - macOS 14(Sonoma) 이상
-- Claude Code CLI에 **구독 계정**(Pro / Max / Team / Enterprise)으로 로그인한 적이 있을 것
+- Codex를 보려면 ChatGPT 구독 계정으로 Codex에 로그인하세요. 앱은 ChatGPT 또는 Codex 앱에 포함된 CLI와 일반 설치 경로의 `codex`를 찾습니다.
+- Claude를 보려면 Claude Code CLI에 **구독 계정**(Pro / Max / Team / Enterprise)으로 로그인한 적이 있을 것
   - 터미널에서 `claude`를 한 번이라도 실행해 로그인했으면 됩니다
   - API 키로만 쓰는 경우 한도는 표시되지 않습니다(오늘 토큰은 표시됨)
 - 소스에서 빌드할 때: Xcode 16 이상 또는 Command Line Tools
@@ -37,7 +40,7 @@ git clone https://github.com/hideface/ClaudeUsageWidget.git
 cd ClaudeUsageWidget/macos && scripts/build-app.sh --run
 ```
 
-- 앱이 `~/Applications/ClaudeUsageBar.app`에 설치되고 바로 실행됩니다
+- 앱이 `~/Applications/AI Usage.app`에 설치되고 바로 실행됩니다
 - 자기 맥에서 직접 빌드한 앱은 보안 경고 없이 바로 열립니다
 
 ### 방법 C. 동료가 빌드한 앱을 받아서
@@ -45,15 +48,15 @@ cd ClaudeUsageWidget/macos && scripts/build-app.sh --run
 빌드한 사람이 서명이 깨지지 않게 zip으로 묶어 전달합니다.
 
 ```bash
-ditto -c -k --keepParent ~/Applications/ClaudeUsageBar.app ClaudeUsageBar.zip
+ditto -c -k --keepParent ~/Applications/AI\ Usage.app AIUsage.zip
 ```
 
 받은 사람은:
 
-1. zip을 풀고 `ClaudeUsageBar.app`을 응용 프로그램 폴더로 옮깁니다
+1. zip을 풀고 `AI Usage.app`을 응용 프로그램 폴더로 옮깁니다
 2. 더블클릭합니다. Apple 인증 서명이 없는 앱이라 **처음에는 실행이 막힙니다**
 3. **시스템 설정 → 개인정보 보호 및 보안** 아래쪽의 **"그래도 열기"**를 누릅니다(한 번만 하면 됨)
-   - 또는 터미널에서: `xattr -dr com.apple.quarantine /Applications/ClaudeUsageBar.app`
+   - 또는 터미널에서: `xattr -dr com.apple.quarantine /Applications/AI\ Usage.app`
 
 주의: 이 방법으로 받은 앱은 **Apple Silicon 맥 전용**입니다(Intel 맥은 방법 A나 B로 직접 빌드).
 
@@ -61,16 +64,17 @@ ditto -c -k --keepParent ~/Applications/ClaudeUsageBar.app ClaudeUsageBar.zip
 
 ### 메뉴바
 
-`◔ 8 · 26 · 11`
+- 왼쪽 Claude 로고 뒤의 숫자는 5시간 · 주간 · 사용률이 가장 높은 모델 주간 순서입니다.
+- 오른쪽 OpenAI 로고 뒤의 숫자는 Codex 5시간 · 주간 순서입니다.
+- 숫자는 사용한 비율(%)이고, 확인할 수 없는 한도는 `–`입니다. 마우스를 올리면 서비스별 설명이 보입니다.
+- 메뉴바가 가려지면 로고와 주간 사용률만 표시합니다. Claude만 선택하면 기존 도넛 형식을 사용합니다.
 
-- **도넛**: 지금 걸려 있는 한도(가장 먼저 막힐 한도)의 사용률
-- **숫자**: 5시간 · 주간 · 모델별 주간(가장 높은 것) 순서의 %
-- 마우스를 올리면 각 숫자의 이름이 툴팁으로 보입니다
-- 메뉴바 공간이 부족해 노치 뒤로 숨겨지면 `◔ 26%`로 자동으로 줄어듭니다
+### 패널 (메뉴바 항목 클릭)
 
-### 패널 (도넛 클릭)
-
-- **큰 도넛**: 지금 걸린 한도와 리셋까지 남은 시간
+- 자동 모드는 양쪽을 조회합니다. 한쪽만 사용 가능하면 해당 서비스만 표시합니다. 양쪽 모두 확인되지 않으면 두 서비스의 연결 상태를 보여 줍니다.
+- 왼쪽은 Claude, 오른쪽은 Codex입니다. 하나만 선택하면 해당 열만 보입니다.
+- **큰 도넛**은 주간 한도와 리셋까지 남은 시간을 보여 줍니다. Claude만 선택하면 현재 적용되는 한도를 크게 표시합니다.
+- **Codex 리셋**은 맥의 현지 시각으로 표시합니다. 크레딧과 오늘 토큰은 Claude 전용입니다.
 - **작은 도넛**: 나머지 한도
 - **크레딧**: 추가 사용 크레딧 이번 달 사용액 / 월 한도
 - **오늘 토큰**: 오늘 쓴 토큰 합계(마우스를 올리면 입력·출력·캐시 분해)
@@ -88,7 +92,7 @@ ditto -c -k --keepParent ~/Applications/ClaudeUsageBar.app ClaudeUsageBar.zip
 
 ### 우클릭 메뉴
 
-지금 갱신 · 설정… · 데이터 폴더 열기 · 종료
+지금 갱신 · 설정… · 언어 / Language · 데이터 폴더 열기 · 종료
 
 ## 4. 설정 (우클릭 → 설정…)
 
@@ -97,12 +101,15 @@ ditto -c -k --keepParent ~/Applications/ClaudeUsageBar.app ClaudeUsageBar.zip
 | 항목 | 설명 |
 |---|---|
 | 한도 조회 주기 | 2 / 3 / 5 / 10분(기본 3분). 너무 짧으면 호출 제한(429)에 걸립니다 |
-| 메뉴바 표시 | ① 도넛만 / ② 도넛 + 숫자 / ③ 미니 도넛 3개 / ④ 도넛 + 숫자 3개(기본) |
+| 표시 서비스 | 자동(기본) / Claude + Codex / Claude만 / Codex만 |
+| 메뉴바 표시 | 로고 + 전체 사용률(기본) / 로고 + 주간 사용률. Claude 단독은 도넛 형식 4종 |
 | 로그인 시 자동 실행 | 맥을 켤 때 자동으로 실행 |
 | 알림 | 경고·위험 기준치(80·95 / 85·95 / 90·98), 사용 속도 예측, 추가 크레딧 사용 알림 |
 | 알림 테스트 | 처음 누르면 macOS가 알림 허용을 묻습니다. 허용해야 알림이 옵니다 |
 
-### 알림 종류
+### AI 사용량 알림 종류
+
+두 서비스의 한도와 사용 속도 알림은 각각 동작합니다. 추가 크레딧 알림은 Claude 전용입니다.
 
 - **경고(85%)** / **위험(95%)** / **100% 도달**: 리셋 주기마다 단계별로 한 번씩
 - **사용 속도 예측**: 지금 속도라면 60분 안에 한도에 닿을 때("이 속도면 약 30분 뒤 5시간 한도")
@@ -112,6 +119,8 @@ ditto -c -k --keepParent ~/Applications/ClaudeUsageBar.app ClaudeUsageBar.zip
 
 | 메시지 | 뜻 | 할 일 |
 |---|---|---|
+| Codex CLI와 구독 로그인 확인 | CLI 또는 구독 한도를 찾지 못함 | Codex CLI 설치 위치와 구독 로그인 확인 |
+| Codex 연결 또는 로그인 확인 | 한도 응답을 받지 못함 | Codex 로그인과 네트워크 확인 |
 | `3분 전 갱신` | 정상 | 없음 |
 | `데스크톱 앱 기록 · 5분 전` | CLI 토큰이 만료돼, Claude 데스크톱 앱이 남긴 기록(15분 단위)으로 표시 중. 모델별 한도는 회색 | 정확한 값을 원하면 터미널에서 `claude`를 한 번 실행 |
 | `CLI 토큰 만료 · 터미널에서 claude를 실행하면 갱신돼요` | 토큰이 만료됐고 데스크톱 앱 기록도 없음 | 터미널에서 `claude` 실행(1분 안에 반영) |
@@ -144,7 +153,7 @@ Claude Code는 저장소의 `CLAUDE.md`를 읽고 작업합니다. 토큰 값을
 | `~/.claude/projects/**/*.jsonl` | 오늘 토큰 집계 |
 | `~/Library/Application Support/Claude/plan-usage-history.json` | 토큰 만료 시 대체 표시 |
 
-- 네트워크 요청은 `https://api.anthropic.com/api/oauth/usage` **하나**뿐입니다(기본 3분에 한 번)
+- Claude는 `https://api.anthropic.com/api/oauth/usage`를 조회합니다. Codex는 로컬 CLI의 `account/rateLimits/read`를 통해 조회합니다. 선택한 서비스만 기본 3분마다 갱신합니다.
 - 토큰은 디스크·로그에 남기지 않고, 키체인에 쓰지도 않습니다
 - 서명 없는 앱이 키체인을 읽고 외부 API를 호출하므로, 회사 보안 도구(EDR)가 경고를 띄울 수 있습니다
 
@@ -155,5 +164,5 @@ Claude Code는 저장소의 `CLAUDE.md`를 읽고 작업합니다. 토큰 값을
 3. 아래 명령으로 앱과 데이터를 지웁니다
 
 ```bash
-rm -rf ~/Applications/ClaudeUsageBar.app ~/Library/Application\ Support/ClaudeUsageBar && defaults delete io.github.claudeusagebar.ClaudeUsageBar
+rm -rf ~/Applications/AI\ Usage.app ~/Library/Application\ Support/ClaudeUsageBar && defaults delete io.github.claudeusagebar.ClaudeUsageBar
 ```
