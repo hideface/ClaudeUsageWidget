@@ -26,18 +26,18 @@ Claude Code와 Codex 구독 한도를 맥 메뉴바에 보여 주는 앱입니�
 
 Claude Code(터미널 `claude` 또는 데스크톱 앱의 Code 탭)에 아래처럼 요청합니다.
 
-> https://github.com/hideface/ClaudeUsageWidget 을 클론해서 macos 폴더의 메뉴바 앱을 빌드하고 실행해줘
+> https://github.com/winesoft-namjin-yun/AIUsage 을 클론해서 macos 폴더의 메뉴바 앱을 빌드하고 실행해줘
 
 저장소의 `CLAUDE.md`에 빌드·실행·문제 진단 방법이 들어 있어서, Claude Code가 이를 읽고 알아서 진행합니다. 빌드 도구가 없으면 설치 방법도 안내해 줍니다.
 
 ### 방법 B. 터미널에서 직접
 
 ```bash
-git clone https://github.com/hideface/ClaudeUsageWidget.git
+git clone https://github.com/winesoft-namjin-yun/AIUsage.git
 ```
 
 ```bash
-cd ClaudeUsageWidget/macos && scripts/build-app.sh --run
+cd AIUsage/macos && scripts/build-app.sh --run
 ```
 
 - 앱이 `~/Applications/AI Usage.app`에 설치되고 바로 실행됩니다
@@ -133,7 +133,7 @@ ditto -c -k --keepParent ~/Applications/AI\ Usage.app AIUsage.zip
 
 ## 6. Claude Code로 활용하기
 
-설치 외에도 문제가 생기거나 바꾸고 싶은 게 있을 때 Claude Code에게 맡기면 됩니다. 소스 폴더(`ClaudeUsageWidget/macos`)에서 Claude Code를 열고 요청하세요.
+설치 외에도 문제가 생기거나 바꾸고 싶은 게 있을 때 Claude Code에게 맡기면 됩니다. 소스 폴더(`AIUsage/macos`)에서 Claude Code를 열고 요청하세요.
 
 | 상황 | 이렇게 요청 |
 |---|---|
