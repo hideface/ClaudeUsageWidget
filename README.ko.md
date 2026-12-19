@@ -4,7 +4,7 @@
 
 Claude Code와 Codex의 구독 한도와 리셋 시각을 Windows 바탕화면이나 macOS 메뉴바에서 확인하세요.
 
-[Windows 다운로드](https://github.com/winesoft-namjin-yun/AIUsage/releases/latest) · [macOS 설치](macos/docs/GUIDE.md) · [설정 화면](macos/docs/images/settings-light.png)
+[Windows 다운로드](https://github.com/winesoft-it/AIUsage/releases/latest) · [macOS 설치](macos/docs/GUIDE.md) · [설정 화면](macos/docs/images/settings-light.png)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="macos/docs/images/panel-dark.png">
@@ -38,7 +38,7 @@ Claude Code와 Codex의 구독 한도와 리셋 시각을 Windows 바탕화면�
 
 ## 설치
 
-[최신 릴리스](https://github.com/winesoft-namjin-yun/AIUsage/releases/latest)에서 Windows 설치 파일(`.exe`)을 내려받아 실행합니다. ZIP을 받았다면 먼저 압축을 풀어 주세요.
+[최신 릴리스](https://github.com/winesoft-it/AIUsage/releases/latest)에서 Windows 설치 파일(`.exe`)을 내려받아 실행합니다. ZIP을 받았다면 먼저 압축을 풀어 주세요.
 
 - 관리자 권한 불필요, 현재 사용자에게만 설치 (`%LOCALAPPDATA%\Programs\ClaudeUsageWidget`)
 - 시작 메뉴 바로가기, 선택 시 로그인 자동 실행

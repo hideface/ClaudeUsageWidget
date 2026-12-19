@@ -4,7 +4,7 @@
 
 See how much of your **Claude Code** and **Codex** subscriptions you’ve used and when each limit resets. AI Usage runs as a Windows desktop widget or a macOS menu bar app.
 
-[Download for Windows](https://github.com/winesoft-namjin-yun/AIUsage/releases/latest) · [Install on macOS](#macos) · [Release notes](https://github.com/winesoft-namjin-yun/AIUsage/releases)
+[Download for Windows](https://github.com/winesoft-it/AIUsage/releases/latest) · [Install on macOS](#macos) · [Release notes](https://github.com/winesoft-it/AIUsage/releases)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="macos/docs/images/panel-dark-en.png">
@@ -19,7 +19,7 @@ Sign in to Claude Code, Codex, or both with a subscription account. Codex needs 
 
 ### Windows
 
-1. Download `AIUsage-Setup-1.8.0.exe` from [Releases](https://github.com/winesoft-namjin-yun/AIUsage/releases/latest). The ZIP contains the same installer.
+1. Download `AIUsage-Setup-1.8.0.exe` from [Releases](https://github.com/winesoft-it/AIUsage/releases/latest). The ZIP contains the same installer.
 2. Run the installer on Windows 10 version 1809 or later, or Windows 11. It installs for your account without administrator privileges. The installer is unsigned, so SmartScreen may show a warning.
 3. Right-click the widget to choose **Services**, **Size**, or **AI usage alerts**. Drag the widget to move it. Click a ring to switch between time remaining and the local reset time.
 
@@ -30,7 +30,7 @@ Compact mode uses horizontal bars. The taskbar summary sits beside the system tr
 Requires macOS 14 or later and Swift 6 (Xcode 16 or Command Line Tools 16 or later). Build from source in Terminal.
 
 ```bash
-git clone https://github.com/winesoft-namjin-yun/AIUsage.git
+git clone https://github.com/winesoft-it/AIUsage.git
 cd AIUsage/macos
 scripts/build-app.sh --run
 ```
